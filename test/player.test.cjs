@@ -733,6 +733,7 @@ test('uses Twitch EventSub commands and Helix replies with local queue permissio
     } else {
       assert.equal(url, 'https://api.twitch.tv/helix/chat/messages');
       replies.push(JSON.parse(options.body));
+      return Response.json({ data: [{ is_sent: true }] });
     }
     return new Response(null, { status: 202 });
   });

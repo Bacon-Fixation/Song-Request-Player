@@ -76,7 +76,7 @@ function connectTwitchRewards(env, status, onReward, {
     const role = await rewardRole(requester.id, auth, env, fetcher, signal);
     if (role) requester.role = role;
     if (signal.aborted) return;
-    return onReward(event.user_input.trim(), requester, signal, event.user_login);
+    return onReward(event.user_input.trim(), requester, signal, event.user_login, auth);
   }
 
   return connectEventSub({

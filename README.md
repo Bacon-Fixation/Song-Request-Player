@@ -25,7 +25,7 @@ The bundled binaries come from the [yt-dlp release](https://github.com/yt-dlp/yt
 
 ### Build on GitHub Releases
 
-Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.43` for version `0.1.43`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.43-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
+Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.44` for version `0.1.44`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.44-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
 
 The workflow starts when a stable release or prerelease is published. The built-in GitHub Actions token uploads the installer, so no personal access token is needed. GitHub repositories with immutable releases require assets to be attached to the draft before publishing, which prevents this workflow from attaching the installer after publication.
 
@@ -72,7 +72,7 @@ For Channel Point requests, add `moderation:read` or `channel:read:vips` to the 
 3. Save that token and the channel login under **Settings → Connections → Twitch**. The player uses the token’s account for chat replies. If you previously used separate bot and reward tokens, replace them with this combined token. On upgrade, a saved reward token takes priority when Reward Requests is enabled.
 4. Under **Settings → Twitch Rewards**, select **Load Rewards**, add the rewards you want, turn **Reward Requests** on, and save. Look for **Listening for redemptions**.
 
-While Reward Requests is on, the Twitch song-request chat command is ignored. Twitch queue commands remain available. Reward requests use the same queue, requester limits, cooldowns, and content filters as chat requests. Manage fulfillment and refunds in Twitch.
+While Reward Requests is on, the Twitch song-request chat command is ignored. Twitch queue commands remain available. Reward requests use the same queue, requester limits, cooldowns, and content filters as chat requests. Manage fulfillment and refunds in Twitch. If Twitch declines a reply, check the connection status under **Settings → Twitch Rewards** for details.
 
 ## Connect Discord
 

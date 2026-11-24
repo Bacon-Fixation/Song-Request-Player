@@ -136,7 +136,10 @@ test('one Twitch token handles rewards and queue commands while suppressing chat
       return Response.json({ ...access, scopes: [...access.scopes, 'moderation:read', 'user:read:chat', 'user:write:chat'] });
     }
     assert.equal(options.headers.Authorization, 'Bearer token123');
-    if (url.endsWith('/chat/messages')) replies.push(JSON.parse(options.body));
+    if (url.endsWith('/chat/messages')) {
+      replies.push(JSON.parse(options.body));
+      return Response.json({ data: [{ is_sent: true }] });
+    }
     return new Response(null, { status: 202 });
   });
   const submit = t.mock.fn(async () => ({ id: 'request', track: parseTrack('https://youtu.be/abcdefghijk') }));
@@ -187,4 +190,51 @@ test('one Twitch token handles rewards and queue commands while suppressing chat
   } }, 'channel.chat.message');
   await tick();
   assert.equal(submit.mock.callCount(), 2);
+});
+
+
+test('reward confirmations use broadcaster authorization even without chat intake', { timeout: 4000 }, async t => {
+  const sockets = [];
+  const replies = [];
+  const failed = Promise.withResolvers();
+  const queue = { state: { current: null, pending: [], requestsOpen: true } };
+  const request = t.mock.fn(async () => ({ track: parseTrack('https://youtu.be/abcdefghijk') }));
+  t.mock.method(globalThis, 'WebSocket', function () {
+    const socket = new FakeSocket();
+    sockets.push(socket);
+    return socket;
+  });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/validate')) return Response.json({ ...access, scopes: [...access.scopes, 'user:write:chat'] });
+    assert.equal(options.headers.Authorization, 'Bearer token123');
+    if (url.endsWith('/chat/messages')) {
+      replies.push(JSON.parse(options.body));
+      return Response.json({ data: [replies.length === 1 ? { is_sent: true }
+        : { is_sent: false, drop_reason: { code: 'automod_held' } }] });
+    }
+    assert.equal(url, 'https://api.twitch.tv/helix/eventsub/subscriptions');
+    return new Response(null, { status: 202 });
+  });
+  const statuses = {};
+  const chat = createChatConnections(queue, { add: request, confirmation: () => 'Queued #1: Song.' }, (name, value) => {
+    statuses[name] = value;
+    if (name === 'twitchRewards' && value.includes('Chat reply failed')) failed.resolve(value);
+  });
+  t.after(chat.close);
+  chat.apply(null, { ...settings });
+  await tick();
+  assert.equal(sockets.length, 1);
+  assert.match(statuses.twitch, /user:read:chat/);
+  sockets[0].sendToClient('session_welcome', { session: { id: 'reward-session' } });
+  const redeem = suffix => sockets[0].sendToClient('notification', { event: {
+    id: 'redemption-' + suffix, broadcaster_user_id: '100', reward: { id },
+    user_id: '42', user_name: 'Viewer', user_login: 'viewer', user_input: 'Artist Song'
+  } });
+  redeem('one');
+  await tick();
+  assert.deepEqual(replies, [{ broadcaster_id: '100', sender_id: '100', message: '@viewer Queued #1: Song.' }]);
+  assert.equal(statuses.twitchRewards, 'Listening for redemptions');
+  redeem('two');
+  assert.match(await failed.promise, /automod_held/);
+  assert.equal(request.mock.callCount(), 2);
 });

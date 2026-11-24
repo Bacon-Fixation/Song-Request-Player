@@ -35,7 +35,72 @@ async function submit(requests, input, requester, service, signal, accepted) {
   }
 }
 
-function connectTwitch(env, queue, status, requests = createRequests(queue), permissions = env, watchConversion, registerRewardReply) {
+function createTwitchReplies(fetcher = fetch) {
+  const outgoing = [];
+  let draining = false;
+  let lastReply = 0;
+
+  async function post(auth, signal, message, parent) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const wait = 1500 - (Date.now() - lastReply);
+      if (wait > 0) await sleep(wait, undefined, { signal });
+      signal.throwIfAborted();
+      const { headers, condition } = auth;
+      lastReply = Date.now();
+      const response = await fetcher('https://api.twitch.tv/helix/chat/messages', {
+        method: 'POST', redirect: 'error', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ broadcaster_id: condition.broadcaster_user_id, sender_id: auth.userId ?? condition.user_id,
+          message, ...(parent ? { reply_parent_message_id: parent } : {}) }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        if (response.status === 429 && attempt === 0) {
+          const reset = Number(response.headers.get('Ratelimit-Reset')) * 1000 - Date.now();
+          if (reset <= 30_000) {
+            await sleep(Math.max(1500, reset + 100), undefined, { signal });
+            continue;
+          }
+        }
+        if (response.status === 401) throw new Error('Check the saved Twitch token and user:write:chat scope.');
+        if (response.status === 403) throw new Error('Twitch denied permission to send chat messages.');
+        throw new Error('Twitch chat returned HTTP ' + response.status + '.');
+      }
+      const result = (await response.json().catch(() => null))?.data?.[0];
+      if (result?.is_sent === true) return;
+      const reason = result?.drop_reason?.code;
+      throw new Error(/^[a-z0-9_-]{1,64}$/i.test(reason || '')
+        ? 'Twitch dropped the chat message (' + reason + ').' : 'Twitch did not confirm chat delivery.');
+    }
+  }
+
+  async function drain() {
+    draining = true;
+    while (outgoing.length) {
+      const { auth, signal, message, parent, resolve, reject } = outgoing.shift();
+      try {
+        await post(auth, signal, message, parent);
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    }
+    draining = false;
+  }
+
+  return async (auth, signal, text, login, parent) => {
+    signal.throwIfAborted();
+    if (outgoing.length >= 20) throw new Error('The Twitch reply queue is full.');
+    const mention = /^[a-z\d_]{1,25}$/i.test(login || '') ? '@' + login + ' ' : '';
+    const message = (mention + text).replace(/[\r\n\0]/g, ' ').slice(0, 500).toWellFormed();
+    return new Promise((resolve, reject) => {
+      outgoing.push({ auth, signal, message, parent, resolve, reject });
+      if (!draining) void drain();
+    });
+  };
+}
+
+function connectTwitch(env, queue, status, requests = createRequests(queue), permissions = env, watchConversion, reply = createTwitchReplies()) {
   const channel = env.TWITCH_CHANNEL?.trim().toLowerCase().replace(/^#/, '');
   const token = env.TWITCH_OAUTH_TOKEN?.trim().replace(/^oauth:/i, '');
   const command = (env.TWITCH_REQUEST_COMMAND || '!sr').trim().toLowerCase();
@@ -55,11 +120,6 @@ function connectTwitch(env, queue, status, requests = createRequests(queue), per
 
   const type = 'channel.chat.message';
   const fetcher = fetch;
-  const outgoing = [];
-  const lifetime = new AbortController();
-  let auth;
-  let draining = false;
-  let lastReply = 0;
 
   async function authorize(signal) {
     const response = await fetcher('https://id.twitch.tv/oauth2/validate', {
@@ -85,50 +145,14 @@ function connectTwitch(env, queue, status, requests = createRequests(queue), per
       broadcasterId = (await users.json()).data?.[0]?.id;
       if (!/^\d+$/.test(broadcasterId || '')) throw new TwitchConfigurationError('Twitch channel not found.');
     }
-    auth = { headers, condition: { broadcaster_user_id: broadcasterId, user_id: data.user_id } };
-    return auth;
+    return { headers, condition: { broadcaster_user_id: broadcasterId, user_id: data.user_id } };
   }
-
-  async function drain() {
-    if (draining) return;
-    draining = true;
-    try {
-      while (outgoing.length && !lifetime.signal.aborted) {
-        const wait = 1500 - (Date.now() - lastReply);
-        if (wait > 0) await sleep(wait, undefined, { signal: lifetime.signal });
-        const { message, parent } = outgoing.shift();
-        const { headers, condition } = auth;
-        lastReply = Date.now();
-        try {
-          const response = await fetcher('https://api.twitch.tv/helix/chat/messages', {
-            method: 'POST', redirect: 'error', headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ broadcaster_id: condition.broadcaster_user_id, sender_id: condition.user_id,
-              message, ...(parent ? { reply_parent_message_id: parent } : {}) }),
-            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
-          });
-          await response.body?.cancel();
-        } catch {
-          // The request is already queued even when Twitch cannot deliver a reply.
-        }
-      }
-    } finally {
-      draining = false;
-    }
-  }
-
-  function reply(text, login, parent) {
-    if (!auth || lifetime.signal.aborted || outgoing.length >= 20) return;
-    const mention = /^[a-z\d_]{1,25}$/i.test(login || '') ? '@' + login + ' ' : '';
-    const message = (mention + text).replace(/[\r\n\0]/g, ' ').slice(0, 500).toWellFormed();
-    outgoing.push({ message, parent });
-    drain().catch(() => {});
-  }
-  registerRewardReply?.((_requester, text, login) => reply(text, login));
 
   const seen = new Set();
   const stop = connectEventSub({
     type, label: 'chat', ready: 'Connected', status, authorize, fetcher,
-    async onEvent(event, { condition }, signal) {
+    async onEvent(event, auth, signal) {
+      const { condition } = auth;
       const id = event?.chatter_user_id;
       const text = event?.message?.text;
       const local = !event?.source_broadcaster_user_id || event.source_broadcaster_user_id === condition.broadcaster_user_id;
@@ -149,21 +173,18 @@ function connectTwitch(env, queue, status, requests = createRequests(queue), per
         : badges.has('moderator') ? 'moderator' : badges.has('vip') ? 'vip' : 'viewer';
       const login = event.chatter_user_login;
       const requester = { source: 'twitch', id, name: event.chatter_user_name?.trim() || login || 'Twitch viewer', role };
-      const send = response => reply(response, login, local ? messageId : undefined);
+      const send = response => reply(auth, signal, response, login, local ? messageId : undefined);
       if (action === command) {
         const response = await submit(requests, argument, requester, 'auto', signal,
           entry => watchConversion?.(entry, signal, send));
-        if (!signal.aborted) send(response);
+        if (!signal.aborted) await send(response);
       } else {
         const operation = parseQueueArguments(argument, action === queueCommand ? undefined : shortcut);
-        send(queueReply(queue, requester, role, operation.action, operation.position, permissions));
+        await send(queueReply(queue, requester, role, operation.action, operation.position, permissions));
       }
     }
   });
-  return () => {
-    lifetime.abort();
-    stop();
-  };
+  return stop;
 }
 
 function connectDiscord(env, queue, status, requests = createRequests(queue), registration = { pending: Promise.resolve() }, permissions = env, watchConversion) {
@@ -344,13 +365,23 @@ function createChatConnections(queue, requests, status, permissions) {
   const registration = { pending: Promise.resolve() };
   const conversions = new Map();
   const seenRedemptions = new Set();
-  let twitchRewardReply;
+  const reply = createTwitchReplies();
 
-  async function submitReward(input, requester, signal, login) {
-    const send = text => twitchRewardReply?.(requester, text, login);
+  async function submitReward(input, requester, signal, login, auth, reportReply) {
+    const send = async text => {
+      try {
+        if (!auth.scopes.includes('user:write:chat')) {
+          throw new Error('Add user:write:chat to the saved broadcaster token.');
+        }
+        await reply(auth, signal, text, login);
+        if (!signal.aborted) reportReply('');
+      } catch (error) {
+        if (!signal.aborted) reportReply(error.message || 'Twitch chat delivery failed.');
+      }
+    };
     const response = await submit(requests, input, requester, 'auto', signal,
       entry => watchConversion(entry, signal, send));
-    if (!signal.aborted) send(response);
+    if (!signal.aborted) await send(response);
   }
 
   function watchConversion(entry, signal, deliver, deadline = Infinity) {
@@ -378,15 +409,25 @@ function createChatConnections(queue, requests, status, permissions) {
 
   const platforms = {
     twitch: {
-      connect(env, queue, status, requests) {
-        twitchRewardReply = undefined;
-        return connectTwitch(env, queue, status, requests, permissions, watchConversion, send => { twitchRewardReply = send; });
-      },
+      connect: (env, queue, status, requests) => connectTwitch(env, queue, status, requests, permissions, watchConversion, reply),
       keys: ['TWITCH_CHANNEL', 'TWITCH_OAUTH_TOKEN', 'TWITCH_REQUEST_COMMAND', 'TWITCH_QUEUE_COMMAND',
         'TWITCH_REWARDS_ENABLED', 'TWITCH_REWARD_IDS', ...Object.keys(queueShortcutDefaults)]
     },
     twitchRewards: {
-      connect: (env, queue, status) => connectTwitchRewards(env, status, submitReward, { seen: seenRedemptions }),
+      connect(env, _queue, status) {
+        let connection;
+        let replyError = '';
+        const refresh = () => status(replyError && connection === 'Listening for redemptions'
+          ? connection + ' — Chat reply failed. ' + replyError : connection);
+        return connectTwitchRewards(env, value => {
+          connection = value;
+          refresh();
+        }, (input, requester, signal, login, auth) => submitReward(input, requester, signal, login, auth, error => {
+          if (replyError === error) return;
+          replyError = error;
+          refresh();
+        }), { seen: seenRedemptions });
+      },
       keys: rewardKeys
     },
     discord: {
