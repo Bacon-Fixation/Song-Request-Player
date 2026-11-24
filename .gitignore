@@ -5,4 +5,4 @@ node_modules/
 /build/windows-youtube-tools/
 /release/
 .history
-.env
+.env.*

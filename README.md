@@ -25,7 +25,7 @@ The bundled binaries come from the [yt-dlp release](https://github.com/yt-dlp/yt
 
 ### Build on GitHub Releases
 
-Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.42` for version `0.1.42`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.42-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
+Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.43` for version `0.1.43`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.43-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
 
 The workflow starts when a stable release or prerelease is published. The built-in GitHub Actions token uploads the installer, so no personal access token is needed. GitHub repositories with immutable releases require assets to be attached to the draft before publishing, which prevents this workflow from attaching the installer after publication.
 

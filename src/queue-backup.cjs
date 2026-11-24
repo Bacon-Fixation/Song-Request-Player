@@ -69,11 +69,21 @@ async function saveQueueFile(destination, state, protectedFiles) {
   const skippedNetwork = queue.length - entries.length;
   if (!entries.length) throw new Error('This queue only contains network-share audio. Add another track to save a backup.');
   if (entries.length > 500) throw new Error('This queue is too large to save.');
-  const directory = await fs.realpath(dirname(resolve(destination)));
-  const target = join(directory, basename(destination));
+  const destinationPath = resolve(destination);
+  const directory = await fs.realpath(dirname(destinationPath));
+  const target = join(directory, basename(destinationPath));
   const pathKey = value => process.platform === 'win32' ? value.toLowerCase() : value;
-  if (basename(target).toLowerCase() === '.env'
-      || protectedFiles.some(file => pathKey(file) === pathKey(target))) {
+  const protectedPaths = await Promise.all(protectedFiles.map(async file => {
+    const absolute = resolve(file);
+    const parent = dirname(absolute);
+    // Resolve the parent so paths are comparable even when the protected file does not exist yet.
+    const canonicalParent = await fs.realpath(parent).catch(error => {
+      if (error.code === 'ENOENT') return parent;
+      throw error;
+    });
+    return pathKey(join(canonicalParent, basename(absolute)));
+  }));
+  if (basename(target).toLowerCase() === '.env' || protectedPaths.includes(pathKey(target))) {
     throw new Error('Choose a separate file for the saved queue.');
   }
   const data = JSON.stringify({ format, version: 1, entries }, null, 2) + '\n';

@@ -96,6 +96,24 @@ test('saved queues preserve song order, requester details and replacements when 
   await assert.rejects(readQueueFile(backup), /valid Song Request Player queue file/);
 });
 
+test('queue backup protects the live queue when its directory has another path', async t => {
+  const { queue, dir } = await fixture(t);
+  queue.add(video, host);
+  const fs = require('node:fs/promises');
+  const before = await readFile(queue.file);
+  const alternate = join(dir, 'directory-alias');
+  const realpath = fs.realpath;
+  t.mock.method(fs, 'realpath', path => realpath(path === alternate ? dir : path));
+
+  const aliasFile = join(alternate, 'queue.json');
+  await assert.rejects(saveQueueFile(aliasFile, queue.state, [aliasFile]), /separate file/);
+  await assert.rejects(saveQueueFile(queue.file, queue.state, [aliasFile]), /separate file/);
+  const canonicalTemporary = join(dir, 'queue.json.tmp');
+  await assert.rejects(saveQueueFile(canonicalTemporary, queue.state, [join(alternate, 'queue.json.tmp')]), /separate file/);
+  await assert.rejects(readFile(canonicalTemporary), { code: 'ENOENT' });
+  assert.deepEqual(await readFile(queue.file), before);
+});
+
 test('recovers startup with an empty queue and preserves both malformed JSON and invalid entries', async t => {
   const { file, limits } = await fixture(t);
   for (const content of ['{"pending":', '{"pending":[null],"current":null,"volume":65}']) {
