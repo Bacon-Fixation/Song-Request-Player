@@ -1,0 +1,65 @@
+name: Build Windows Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+    steps:
+      - name: Check Out Release Commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check Release Version
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cnotin @($version, "v$version")) {
+            throw "Release tag '$env:RELEASE_TAG' must match package.json version '$version' (or 'v$version')."
+          }
+          "INSTALLER_PATH=release/Song-Request-Player-$version-Windows-x64-Setup.exe" >> $env:GITHUB_ENV
+
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Install Dependencies
+        run: |
+          if (Test-Path -LiteralPath package-lock.json -PathType Leaf) {
+            npm ci --no-audit --no-fund
+          } else {
+            npm install --no-audit --no-fund
+          }
+
+      - name: Run Tests
+        run: npm test
+
+      - name: Build Windows x64 Installer
+        run: npm run dist:win
+
+      - name: Attach Installer to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $installer = Get-Item -LiteralPath $env:INSTALLER_PATH
+          if ($installer.Length -le 0) {
+            throw "The installer is empty at '$env:INSTALLER_PATH'."
+          }
+          gh release upload $env:RELEASE_TAG $installer.FullName --repo $env:GITHUB_REPOSITORY
+
