@@ -1,0 +1,438 @@
+const { setTimeout: sleep } = require('node:timers/promises');
+const { connectEventSub, TwitchConfigurationError } = require('./twitch-eventsub.cjs');
+const { randomUUID } = require('node:crypto');
+const { formatQueuedTrack, formatConversion } = require('./track-policy.cjs');
+const { safeAvatar } = require('./requester-avatar.cjs');
+const { createRequests } = require('./requests.cjs');
+const { connectTwitchRewards, rewardKeys } = require('./twitch-rewards.cjs');
+const { connectYouTubeChat } = require('./youtube-live-chat.cjs');
+const {
+  queueActions, runQueueCommand, defaultTwitchQueueCommand, defaultDiscordQueueCommand,
+  defaultDiscordRequestCommand, twitchCommandPattern, discordCommandPattern, parseQueueArguments, queueShortcutDefaults, queueShortcuts
+} = require('./chat-queue.cjs');
+
+function queueReply(queue, requester, role, action, position, settings) {
+  try {
+    return runQueueCommand(queue, requester, role, action, position, settings);
+  } catch (error) {
+    console.error('Queue action failed:', error.code || error.name);
+    return 'The player could not update the queue.';
+  }
+}
+
+async function submit(requests, input, requester, service, signal, accepted) {
+  try {
+    const entry = await requests.add(input, requester, service, signal);
+    accepted?.(entry);
+    return requests.confirmation ? requests.confirmation(entry) : formatQueuedTrack(entry.track);
+  } catch (error) {
+    if (signal?.aborted) return 'The chat connection closed before the request was added.';
+    if (error.code) {
+      console.error('Queue write failed:', error.code);
+      return 'The player could not save your request.';
+    }
+    return error.message;
+  }
+}
+
+function connectTwitch(env, queue, status, requests = createRequests(queue), permissions = env, watchConversion, registerRewardReply) {
+  const channel = env.TWITCH_CHANNEL?.trim().toLowerCase().replace(/^#/, '');
+  const token = env.TWITCH_OAUTH_TOKEN?.trim().replace(/^oauth:/i, '');
+  const command = (env.TWITCH_REQUEST_COMMAND || '!sr').trim().toLowerCase();
+  const queueCommand = env.TWITCH_QUEUE_COMMAND || defaultTwitchQueueCommand;
+  const shortcuts = queueShortcuts(env);
+  const rewardsEnabled = env.TWITCH_REWARDS_ENABLED === 'on';
+  const rewardIds = new Set(rewardsEnabled ? env.TWITCH_REWARD_IDS?.split(/\s+/) : []);
+  if (!channel && !token) { status('Disabled'); return; }
+  if (!token) { status('OAuth token needed'); return; }
+  if (!/^[a-z\d]{1,256}$/i.test(token)) { status('Invalid OAuth token format'); return; }
+  if (!/^[a-z0-9_]{1,25}$/.test(channel || '')) {
+    status('Check the Twitch channel');
+    return;
+  }
+  if (!twitchCommandPattern.test(command)) { status('Invalid request command'); return; }
+  if (!twitchCommandPattern.test(queueCommand) || command === queueCommand) { status('Invalid queue command'); return; }
+
+  const type = 'channel.chat.message';
+  const fetcher = fetch;
+  const outgoing = [];
+  const lifetime = new AbortController();
+  let auth;
+  let draining = false;
+  let lastReply = 0;
+
+  async function authorize(signal) {
+    const response = await fetcher('https://id.twitch.tv/oauth2/validate', {
+      headers: { Authorization: 'OAuth ' + token }, redirect: 'error', signal
+    });
+    if (response.status === 401) throw new TwitchConfigurationError('Twitch token is invalid or expired.');
+    if (!response.ok) throw new Error('Twitch token validation is temporarily unavailable.');
+    const data = await response.json();
+    const username = data.login?.toLowerCase();
+    if (!/^\d+$/.test(data.user_id || '') || !/^[a-z\d]+$/i.test(data.client_id || '') || !username) {
+      throw new TwitchConfigurationError('Use a Twitch User Access Token.');
+    }
+    if (!['user:read:chat', 'user:write:chat'].every(scope => data.scopes?.includes(scope))) {
+      throw new TwitchConfigurationError('Twitch chat requires user:read:chat and user:write:chat. Replace the bot token.');
+    }
+    const headers = { Authorization: 'Bearer ' + token, 'Client-Id': data.client_id };
+    let broadcasterId = data.user_id;
+    if (channel !== username) {
+      const url = new URL('https://api.twitch.tv/helix/users');
+      url.searchParams.set('login', channel);
+      const users = await fetcher(url, { headers, redirect: 'error', signal });
+      if (!users.ok) throw new Error('Twitch channel lookup is temporarily unavailable.');
+      broadcasterId = (await users.json()).data?.[0]?.id;
+      if (!/^\d+$/.test(broadcasterId || '')) throw new TwitchConfigurationError('Twitch channel not found.');
+    }
+    auth = { headers, condition: { broadcaster_user_id: broadcasterId, user_id: data.user_id } };
+    return auth;
+  }
+
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    try {
+      while (outgoing.length && !lifetime.signal.aborted) {
+        const wait = 1500 - (Date.now() - lastReply);
+        if (wait > 0) await sleep(wait, undefined, { signal: lifetime.signal });
+        const { message, parent } = outgoing.shift();
+        const { headers, condition } = auth;
+        lastReply = Date.now();
+        try {
+          const response = await fetcher('https://api.twitch.tv/helix/chat/messages', {
+            method: 'POST', redirect: 'error', headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ broadcaster_id: condition.broadcaster_user_id, sender_id: condition.user_id,
+              message, ...(parent ? { reply_parent_message_id: parent } : {}) }),
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
+          });
+          await response.body?.cancel();
+        } catch {
+          // The request is already queued even when Twitch cannot deliver a reply.
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  }
+
+  function reply(text, login, parent) {
+    if (!auth || lifetime.signal.aborted || outgoing.length >= 20) return;
+    const mention = /^[a-z\d_]{1,25}$/i.test(login || '') ? '@' + login + ' ' : '';
+    const message = (mention + text).replace(/[\r\n\0]/g, ' ').slice(0, 500).toWellFormed();
+    outgoing.push({ message, parent });
+    drain().catch(() => {});
+  }
+  registerRewardReply?.((_requester, text, login) => reply(text, login));
+
+  const seen = new Set();
+  const stop = connectEventSub({
+    type, label: 'chat', ready: 'Connected', status, authorize, fetcher,
+    async onEvent(event, { condition }, signal) {
+      const id = event?.chatter_user_id;
+      const text = event?.message?.text;
+      const local = !event?.source_broadcaster_user_id || event.source_broadcaster_user_id === condition.broadcaster_user_id;
+      if (event?.broadcaster_user_id !== condition.broadcaster_user_id || !/^\d+$/.test(id || '')
+          || (id === condition.user_id && id !== condition.broadcaster_user_id) || typeof text !== 'string'
+          || (local && rewardIds.has(event.channel_points_custom_reward_id?.toLowerCase()))) return;
+      const [, typed, argument] = /^(\S+)(?:\s+(.+))?$/.exec(text.trim()) || [];
+      const action = typed?.toLowerCase();
+      if (rewardsEnabled && action === command) return;
+      const shortcut = shortcuts.get(action);
+      if (action !== command && action !== queueCommand && !shortcut) return;
+      const messageId = event.message_id;
+      if (typeof messageId !== 'string' || !messageId || seen.has(messageId)) return;
+      seen.add(messageId);
+      if (seen.size > 2048) seen.delete(seen.values().next().value);
+      const badges = new Set(local && Array.isArray(event.badges) ? event.badges.map(badge => badge.set_id) : []);
+      const role = local && id === condition.broadcaster_user_id ? 'owner'
+        : badges.has('moderator') ? 'moderator' : badges.has('vip') ? 'vip' : 'viewer';
+      const login = event.chatter_user_login;
+      const requester = { source: 'twitch', id, name: event.chatter_user_name?.trim() || login || 'Twitch viewer', role };
+      const send = response => reply(response, login, local ? messageId : undefined);
+      if (action === command) {
+        const response = await submit(requests, argument, requester, 'auto', signal,
+          entry => watchConversion?.(entry, signal, send));
+        if (!signal.aborted) send(response);
+      } else {
+        const operation = parseQueueArguments(argument, action === queueCommand ? undefined : shortcut);
+        send(queueReply(queue, requester, role, operation.action, operation.position, permissions));
+      }
+    }
+  });
+  return () => {
+    lifetime.abort();
+    stop();
+  };
+}
+
+function connectDiscord(env, queue, status, requests = createRequests(queue), registration = { pending: Promise.resolve() }, permissions = env, watchConversion) {
+  const token = env.DISCORD_BOT_TOKEN?.trim();
+  const guild = env.DISCORD_GUILD_ID?.trim();
+  const channel = env.DISCORD_CHANNEL_ID?.trim();
+  const requestCommand = env.DISCORD_REQUEST_COMMAND || defaultDiscordRequestCommand;
+  const queueCommand = env.DISCORD_QUEUE_COMMAND || defaultDiscordQueueCommand;
+  if (!token && !guild && !channel) { status('Disabled'); return; }
+  if (!token) { status('Bot token needed'); return; }
+  if (!/^\d{17,20}$/.test(guild || '') || (channel && !/^\d{17,20}$/.test(channel))) {
+    status('Check server and channel IDs');
+    return;
+  }
+  if (![requestCommand, queueCommand].every(command => discordCommandPattern.test(command)) || queueCommand === requestCommand) {
+    status('Invalid Discord command names');
+    return;
+  }
+  const {
+    Client, Events, GatewayIntentBits, MessageFlags, Routes, ApplicationCommandType,
+    ApplicationCommandOptionType, PermissionFlagsBits
+  } = require('discord.js');
+  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const requestDefinition = { name: requestCommand, description: 'Request a song by title or track link', options: [
+    { name: 'query', description: 'Song title and artist, or a track URL', type: ApplicationCommandOptionType.String, required: true },
+    { name: 'service', description: 'Service to use for this request', type: ApplicationCommandOptionType.String, choices: [
+      { name: 'YouTube', value: 'youtube' }, { name: 'SoundCloud (track link)', value: 'soundcloud' },
+      { name: 'Spotify', value: 'spotify' }
+    ] }
+  ] };
+  const queueDefinition = { name: queueCommand, description: 'View or manage the song request queue', options: [
+    { name: 'action', description: 'Queue action (leave blank for a summary)', type: ApplicationCommandOptionType.String,
+      choices: queueActions.map(value => ({ name: value, value })) },
+    { name: 'position', description: 'Waiting queue position for list, remove, or bump', type: ApplicationCommandOptionType.Integer, min_value: 1 }
+  ] };
+  let stopped = false;
+  let registered = false;
+  let intake = new AbortController();
+  const availableCommands = new Set();
+  status('Connecting');
+  async function registerCommands() {
+    if (stopped) return;
+    try {
+      const app = client.application.id;
+      const route = Routes.applicationGuildCommands(app, guild);
+      const commands = (await client.rest.get(route)).filter(command => command.type === ApplicationCommandType.ChatInput);
+      if (stopped) return;
+      // The descriptions and option names identify the commands after a rename.
+      const updates = [];
+      let conflict;
+      for (const body of [requestDefinition, queueDefinition]) {
+        const existing = commands.find(command => command.name === body.name);
+        const matches = commands.filter(command => {
+          const options = command.options ?? [];
+          if (body === queueDefinition && command.name === defaultDiscordQueueCommand
+              && command.description === 'Show the current track and next request' && !options.length) return true;
+          if (command.description !== body.description) return false;
+          if (body === requestDefinition && command.name === defaultDiscordRequestCommand && options.length === 1) {
+            return options[0].name === 'query' && options[0].type === ApplicationCommandOptionType.String;
+          }
+          return options.length === body.options.length
+            && body.options.every(option => options.some(saved => saved.name === option.name && saved.type === option.type));
+        });
+        if (matches.length > 1) {
+          conflict = body.name;
+          continue;
+        }
+        const previous = matches[0];
+        if (existing && existing === previous) availableCommands.add(existing.name);
+        updates.push({ body, id: previous?.id, name: previous?.name });
+      }
+      const ownedIds = new Set(updates.map(update => update.id).filter(Boolean));
+      const occupied = new Map(commands.map(command => [command.name, command.id]));
+      conflict ??= updates.find(({ body }) => occupied.has(body.name) && !ownedIds.has(occupied.get(body.name)))?.body.name;
+      if (conflict) {
+        status(`Discord /${conflict} conflicts with an existing command`);
+        return;
+      }
+      while (updates.length) {
+        if (stopped) return;
+        const index = updates.findIndex(({ body, id }) => !occupied.has(body.name) || occupied.get(body.name) === id);
+        if (index < 0) {
+          // Both commands need the other's name. Move one aside while keeping its identity.
+          const command = updates[0];
+          let temporary;
+          do {
+            temporary = `srp-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+          } while (occupied.has(temporary) || updates.some(update => update.body.name === temporary));
+          await client.rest.patch(Routes.applicationGuildCommand(app, guild, command.id), {
+            body: { ...command.body, name: temporary }
+          });
+          occupied.delete(command.name);
+          occupied.set(temporary, command.id);
+          command.name = temporary;
+          continue;
+        }
+        const [{ body, id, name }] = updates.splice(index, 1);
+        if (id) {
+          await client.rest.patch(Routes.applicationGuildCommand(app, guild, id), { body });
+          occupied.delete(name);
+          occupied.set(body.name, id);
+        } else {
+          await client.rest.post(route, { body });
+        }
+        availableCommands.add(body.name);
+      }
+      registered = true;
+      if (!stopped && client.isReady()) status('Connected');
+    } catch (error) {
+      if (!stopped) status([10004, 50001, 50013].includes(error.code)
+        ? 'Check bot installation and server ID' : 'Command registration failed');
+    }
+  }
+  client.once(Events.ClientReady, () => {
+    registration.pending = registration.pending.then(registerCommands);
+  });
+  client.on(Events.ShardReconnecting, () => {
+    intake.abort();
+    status('Reconnecting');
+  });
+  client.on(Events.ShardResume, () => {
+    if (intake.signal.aborted) intake = new AbortController();
+    status(registered ? 'Connected' : 'Commands unavailable');
+  });
+  client.on(Events.ShardError, () => status('Connection interrupted'));
+  client.on(Events.Error, () => status('Connection interrupted'));
+  client.on(Events.InteractionCreate, async interaction => {
+    const { signal } = intake;
+    if (stopped || signal.aborted || !interaction.isChatInputCommand() || interaction.guildId !== guild
+        || !availableCommands.has(interaction.commandName)) return;
+    try {
+      const allowedMentions = { parse: [] };
+      const reply = content => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions });
+      if (channel && interaction.channelId !== channel) {
+        await reply('Use the configured song request channel.');
+        return;
+      }
+      const requester = {
+        source: 'discord', id: interaction.user.id,
+        name: interaction.member?.displayName || interaction.member?.nick || interaction.user.globalName || interaction.user.username
+      };
+      const avatar = safeAvatar('discord', interaction.member?.displayAvatarURL?.({ size: 64 })
+        || interaction.user.displayAvatarURL?.({ size: 64 }));
+      if (avatar) requester.avatar = avatar;
+      if (interaction.commandName === queueCommand) {
+        const role = interaction.guild?.ownerId === interaction.user.id ? 'owner'
+          : interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages) ? 'moderator' : 'viewer';
+        const action = interaction.options.getString('action');
+        const position = interaction.options.getInteger('position');
+        await reply(queueReply(queue, requester, role, action, position, permissions));
+        return;
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (signal.aborted) return;
+      const input = interaction.options.getString('query') ?? interaction.options.getString('link');
+      const deadline = (interaction.createdTimestamp ?? Date.now()) + 14 * 60_000;
+      const content = await submit(requests, input, requester, interaction.options.getString('service') ?? 'auto', signal, entry => {
+        watchConversion?.(entry, signal, text => interaction.followUp({
+          content: text, flags: MessageFlags.Ephemeral, allowedMentions
+        }), deadline);
+      });
+      if (!signal.aborted) await interaction.editReply({ content, allowedMentions });
+    } catch {
+      if (!signal.aborted) console.error('Discord could not send a command reply.');
+    }
+  });
+  client.login(token).catch(error => {
+    if (!stopped) status(error.code === 'TokenInvalid' || error.status === 401 ? 'Bot token rejected' : 'Could not connect to Discord');
+  });
+  return () => {
+    stopped = true;
+    intake.abort();
+    client.destroy().catch(() => console.warn('Discord connection cleanup failed.'));
+  };
+}
+
+function createChatConnections(queue, requests, status, permissions) {
+  const registration = { pending: Promise.resolve() };
+  const conversions = new Map();
+  const seenRedemptions = new Set();
+  let twitchRewardReply;
+
+  async function submitReward(input, requester, signal, login) {
+    const send = text => twitchRewardReply?.(requester, text, login);
+    const response = await submit(requests, input, requester, 'auto', signal,
+      entry => watchConversion(entry, signal, send));
+    if (!signal.aborted) send(response);
+  }
+
+  function watchConversion(entry, signal, deliver, deadline = Infinity) {
+    if (entry.track.provider === 'spotify' && !signal.aborted && deadline > Date.now()) {
+      conversions.set(entry.id, { signal, deliver, deadline });
+    }
+  }
+
+  function queueChanged(previous) {
+    if (!conversions.size) return;
+    const { current, pending } = queue.state;
+    const active = new Set([current?.id, ...pending.map(entry => entry.id)]);
+    const now = Date.now();
+    for (const [id, notice] of conversions) {
+      if (notice.signal.aborted || notice.deadline <= now || !active.has(id)) conversions.delete(id);
+    }
+    if (previous?.id !== current?.id || previous?.track.provider !== 'spotify' || current?.track.provider !== 'youtube') return;
+    const notice = conversions.get(current.id);
+    if (!notice) return;
+    conversions.delete(current.id);
+    Promise.resolve().then(() => {
+      if (!notice.signal.aborted) return notice.deliver(formatConversion(permissions));
+    }).catch(() => {});
+  }
+
+  const platforms = {
+    twitch: {
+      connect(env, queue, status, requests) {
+        twitchRewardReply = undefined;
+        return connectTwitch(env, queue, status, requests, permissions, watchConversion, send => { twitchRewardReply = send; });
+      },
+      keys: ['TWITCH_CHANNEL', 'TWITCH_OAUTH_TOKEN', 'TWITCH_REQUEST_COMMAND', 'TWITCH_QUEUE_COMMAND',
+        'TWITCH_REWARDS_ENABLED', 'TWITCH_REWARD_IDS', ...Object.keys(queueShortcutDefaults)]
+    },
+    twitchRewards: {
+      connect: (env, queue, status) => connectTwitchRewards(env, status, submitReward, { seen: seenRedemptions }),
+      keys: rewardKeys
+    },
+    discord: {
+      connect: (env, queue, status, requests) => connectDiscord(env, queue, status, requests, registration, permissions, watchConversion),
+      keys: ['DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID', 'DISCORD_CHANNEL_ID', 'DISCORD_REQUEST_COMMAND', 'DISCORD_QUEUE_COMMAND']
+    },
+    youtube: {
+      connect: (env, queue, status, requests) => connectYouTubeChat(env, status, requests, {
+        moderate: (requester, role, action, position) => queueReply(queue, requester, role, action, position, permissions)
+      }),
+      keys: ['YOUTUBE_API_KEY', 'YOUTUBE_LIVE_VIDEO', 'YOUTUBE_REQUEST_COMMAND', 'YOUTUBE_QUEUE_COMMAND', ...Object.keys(queueShortcutDefaults)]
+    }
+  };
+
+  function apply(active, saved, retry) {
+    const previous = active && { ...active };
+    for (const [name, platform] of Object.entries(platforms)) {
+      if (active && name !== retry && !platform.keys.some(key => previous[key] !== saved[key])) continue;
+      stop(platform);
+      if (active) {
+        for (const key of platform.keys) active[key] = saved[key];
+      }
+      const attempt = {};
+      platform.attempt = attempt;
+      try {
+        platform.stop = platform.connect(saved, queue, value => {
+          if (platform.attempt === attempt) status(name, value);
+        }, requests);
+      } catch (error) {
+        console.error(`Could not start ${name} connection:`, error.code || error.name);
+        status(name, 'Could not start connection');
+      }
+    }
+  }
+
+  function stop(platform) {
+    platform.attempt = undefined;
+    platform.stop?.();
+    platform.stop = undefined;
+  }
+
+  return { apply, queueChanged, close() {
+    conversions.clear();
+    Object.values(platforms).forEach(stop);
+  } };
+}
+
+module.exports = { connectTwitch, connectDiscord, createChatConnections };
+

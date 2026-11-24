@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Now Playing Overlay</title>
+  <link rel="stylesheet" href="now-playing.css">
+  <script src="now-playing.js" defer></script>
+</head>
+<body>
+  <main class="track" aria-label="Now playing" hidden>
+    <img id="track-artwork" class="track-artwork" alt="" referrerpolicy="no-referrer" hidden>
+    <div class="details">
+      <h1 id="track-title" dir="auto"></h1>
+      <div class="requester-row">
+        <p id="requester-label" hidden>Requested by</p>
+        <span class="requester-name">
+          <img id="requester-avatar" class="requester-avatar" alt="" referrerpolicy="no-referrer" hidden>
+          <bdi id="track-requester" hidden></bdi>
+        </span>
+      </div>
+      <div class="timing" id="track-timing" hidden>
+        <span id="track-time"></span>
+        <div class="progress-track" id="track-progress-wrap" hidden>
+          <progress id="track-progress" aria-label="Track progress" max="1"></progress>
+          <span class="progress-dot" id="track-progress-dot" aria-hidden="true" hidden></span>
+        </div>
+      </div>
+      <div class="meter" id="track-meter" hidden>
+        <span>Audio Level</span>
+        <meter id="track-level" aria-label="Audio level" min="0" max="1" value="0"></meter>
+      </div>
+      <img id="track-waveform-image" class="track-waveform-image" alt="SoundCloud track waveform" referrerpolicy="no-referrer" hidden>
+      <canvas id="track-visualization" class="track-visualization" aria-label="Audio visualization" width="840" height="100" hidden></canvas>
+    </div>
+  </main>
+</body>
+</html>

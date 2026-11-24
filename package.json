@@ -1,0 +1,62 @@
+{
+  "name": "song-request-player",
+  "productName": "Song Request Player",
+  "version": "0.1.41",
+  "private": true,
+  "description": "Twitch, Discord, and YouTube Live song requests for an Electron desktop player",
+  "author": "Bacon Fixation",
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "esbuild src/ui/player-entry.mjs --bundle --format=esm --outfile=src/ui/player.bundle.js",
+    "dist:win": "node scripts/stage-windows-tools.cjs && npm run build && electron-builder --win --x64 --publish never",
+    "prestart": "npm run build",
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.3",
+    "@grpc/proto-loader": "^0.8.0",
+    "discord.js": "14.28.1",
+    "youtube-sr": "4.3.12",
+    "youtube-video-element": "1.9.1",
+    "youtubei.js": "18.3.0"
+  },
+  "devDependencies": {
+    "electron": "^44.0.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "com.baconfixation.songrequestplayer",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "artifactName": "Song-Request-Player-${version}-Windows-x64-Setup.${ext}",
+      "extraResources": [
+        {
+          "from": "build/windows-youtube-tools",
+          "to": "youtube-tools",
+          "filter": [
+            "yt-dlp.exe",
+            "node.exe",
+            "licenses/*.txt"
+          ]
+        }
+      ]
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "electron-winstaller@5.4.0": true,
+    "protobufjs@7.6.6": true
+  }
+}

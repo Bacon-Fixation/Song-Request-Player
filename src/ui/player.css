@@ -1,0 +1,2 @@
+html, body, #player { margin: 0; height: 100%; background: #101219; }
+iframe, youtube-video { display: block; border: 0; width: 100%; height: 100%; }

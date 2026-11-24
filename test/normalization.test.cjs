@@ -1,0 +1,64 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { runInNewContext } = require('node:vm');
+
+test('normalization lowers loud audio, bounds boosts, ignores silence, and resets for the next track', () => {
+  const param = () => ({
+    value: 1, cancelScheduledValues() {},
+    setTargetAtTime(value) { this.value = value; },
+    setValueAtTime(value) { this.value = value; }
+  });
+  const node = () => ({
+    connect(next) { this.connected = next; return next; },
+    disconnect() { this.connected = null; }
+  });
+  let measure;
+  let level = 0;
+  const gains = [];
+  const limiter = Object.assign(node(), {
+    threshold: param(), knee: param(), ratio: param(), attack: param(), release: param()
+  });
+  const context = {
+    currentTime: 0, sampleRate: 48000, destination: node(), createChannelSplitter: node, createMediaElementSource: node,
+    createDynamicsCompressor: () => limiter,
+    createGain() { const gain = Object.assign(node(), { gain: param() }); gains.push(gain); return gain; },
+    createAnalyser: () => Object.assign(node(), {
+      frequencyBinCount: 1024, getFloatTimeDomainData: samples => samples.fill(level),
+      getByteFrequencyData: samples => samples.fill(90)
+    })
+  };
+  const source = readFileSync(join(__dirname, '../src/ui/normalization.js'), 'utf8');
+  const create = runInNewContext(source + '\ncreateVolumeNormalizer', {
+    setInterval(callback) { measure = callback; return 1; },
+    clearInterval() { measure = undefined; }
+  });
+  const normalizer = create({ paused: false, seeking: false, readyState: 4 }, context, 0.65);
+  const [adjustment, master] = gains;
+  assert.equal(master.gain.value, 0.65);
+  normalizer.start(true);
+  assert.equal(adjustment.connected, limiter);
+  measure();
+  assert.equal(adjustment.gain.value, 1);
+  assert.equal(normalizer.level(), 0);
+  level = 0.5;
+  measure();
+  assert.ok(normalizer.visualize('spectrum').values.every(value => value === 90));
+  const wave = normalizer.visualize('waveform');
+  assert.equal(wave.values.length, 64);
+  assert.ok(wave.values.every(value => value === 192));
+  assert.ok(normalizer.level() > 0.89 && normalizer.level() < 0.91);
+  assert.ok(Math.abs(adjustment.gain.value - 0.2) < 0.001);
+  normalizer.start(true);
+  assert.equal(adjustment.gain.value, 1);
+  level = 0.02;
+  measure();
+  assert.ok(Math.abs(adjustment.gain.value - 10 ** (9 / 20)) < 0.001);
+  normalizer.volume(0.4);
+  assert.equal(master.gain.value, 0.4);
+  normalizer.start(false);
+  assert.equal(adjustment.connected, master);
+  assert.equal(adjustment.gain.value, 1);
+  assert.equal(measure, undefined);
+});

@@ -1,0 +1,247 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { createContext, runInContext } = require('node:vm');
+
+const ui = join(__dirname, '../src/ui');
+const source = readFileSync(join(ui, 'app.js'), 'utf8');
+const help = readFileSync(join(ui, 'help.js'), 'utf8');
+const html = readFileSync(join(ui, 'index.html'), 'utf8');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const snapshot = {
+  current: null, pending: [], volume: 65, playerUrl: 'http://127.0.0.1:12345/player.html',
+  statuses: { twitch: 'OAuth token needed', discord: 'Connected' }
+};
+
+function openPlayer(initialState, actions = {}, audioFeatures = {}) {
+  const createElement = () => Object.assign(new EventTarget(), {
+    append() {}, setAttribute() {}, replaceChildren() {}, querySelectorAll: () => []
+  });
+  const elements = new Map(Array.from(html.matchAll(/id="([^"]+)"/g), ([, id]) => [id, createElement()]));
+  const element = id => elements.get(id);
+  for (const id of ['audio', 'audio-next']) {
+    const deck = element(id);
+    deck.id = id;
+    deck.classList = { add() {} };
+    deck.hasAttribute = name => Boolean(deck[name]);
+    deck.removeAttribute = name => { delete deck[name]; };
+    deck.play = async () => { deck.paused = false; };
+    deck.pause = () => { deck.paused = true; };
+    deck.load = () => {};
+  }
+  const spotifyStep = Object.assign(createElement(), { dataset: { step: 'spotify' }, setAttribute() {} });
+  element('help-panel').querySelectorAll = selector => selector === '[data-step]' ? [spotifyStep] : [];
+  const document = Object.assign(new EventTarget(), { getElementById: element, createElement });
+  let publish;
+  const context = createContext({
+    document, window: new EventTarget(), URL, CustomEvent, setTimeout: () => 0, clearTimeout() {},
+    setInterval: () => 1, clearInterval() {}, ...audioFeatures,
+    songs: { state: () => initialState, onState: callback => { publish = callback; }, ...actions }
+  });
+  runInContext(source, context);
+  runInContext(help, context);
+  return { element, publish };
+}
+
+test('startup push recovers the player when the initial state request fails', async () => {
+  const { element, publish } = openPlayer(Promise.reject(new Error('Player action unavailable.')));
+  await tick();
+  assert.match(element('notice').textContent, /Could not load the player state/);
+  publish({ ...snapshot, appVersion: '0.1.38' });
+  assert.equal(element('app-title').textContent, 'Song Request Player v0.1.38');
+  assert.equal(element('notice').hidden, true);
+  assert.equal(element('discord').textContent, 'Connected');
+  assert.equal(element('twitch').textContent, 'OAuth token needed');
+  assert.equal(element('spotify-connect').disabled, false);
+});
+
+test('a late startup response does not overwrite a newer connection update', async () => {
+  const initial = Promise.withResolvers();
+  const { element, publish } = openPlayer(initial.promise);
+  publish(snapshot);
+  initial.resolve({ ...snapshot, statuses: { twitch: 'Disabled', discord: 'Connecting' } });
+  await tick();
+  assert.equal(element('discord').textContent, 'Connected');
+  assert.equal(element('twitch').textContent, 'OAuth token needed');
+});
+
+test('player starts a marked first chat request and waits on saved pending requests', async () => {
+  const first = { id: 'first', track: { title: 'Track', provider: 'youtube' }, requester: { source: 'twitch', name: 'Viewer' } };
+  let starts = 0;
+  const { publish } = openPlayer(Promise.resolve({ ...snapshot, pending: [first] }), { start: async () => { starts++; } });
+  await tick();
+  assert.equal(starts, 0);
+  publish({ ...snapshot, pending: [first], autoplayRequestId: 'first' });
+  await tick();
+  assert.equal(starts, 1);
+});
+
+test('player starts one automatic match for a current Spotify entry when enabled', async () => {
+  const calls = [];
+  const current = { id: 'spotify', track: { title: 'Track', provider: 'spotify' }, requester: { source: 'desktop', name: 'Host' } };
+  const state = { ...snapshot, current, spotifyYouTubeAuto: true };
+  const { publish } = openPlayer(Promise.resolve(state), {
+    alternatives: async (...args) => { calls.push(args); return { query: 'Artist Track', results: [] }; }
+  });
+  await tick();
+  publish({ ...state, volume: 12 });
+  await tick();
+  assert.deepEqual(calls, [['spotify', '', true]]);
+});
+
+test('player copies the OBS URL and reports when local audio starts, pauses and ends', async () => {
+  const calls = [];
+  const url = 'http://127.0.0.1:12345/audio/test';
+  const current = { id: 'test', track: { title: 'Song', provider: 'local', url }, requester: { name: 'Host', source: 'desktop' } };
+  const { element } = openPlayer(Promise.resolve({ ...snapshot, current, overlayAvailable: true }), {
+    copyOverlayUrl: async () => { calls.push('copy'); },
+    playbackStarted: async (...args) => { calls.push(['start', ...args]); },
+    playbackStopped: async (...args) => { calls.push(['stop', ...args]); },
+    playbackTelemetry: async (...args) => { calls.push(['sample', ...args]); },
+    advance: async id => { calls.push(['advance', id]); }
+  });
+  await tick();
+  assert.equal(element('copy-obs-overlay').disabled, false);
+  element('copy-obs-overlay').dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(element('obs-overlay-status').textContent, 'Overlay URL copied.');
+  element('play').dispatchEvent(new Event('click'));
+  assert.deepEqual(calls, ['copy']);
+  const audio = element('audio');
+  audio.currentSrc = url;
+  audio.currentTime = 12;
+  audio.duration = 180;
+  for (const event of ['playing', 'pause', 'playing', 'ended']) audio.dispatchEvent(new Event(event));
+  const sample = ['sample', 'test', url, { elapsed: 12, duration: 180, level: undefined, visualization: undefined }];
+  assert.deepEqual(structuredClone(calls), ['copy', ['start', 'test', url], sample, ['stop', 'test', url],
+    ['start', 'test', url], sample, ['stop', 'test', url], ['advance', 'test']]);
+});
+
+test('native audio overlaps the outgoing track and ramps both decks after the next starts', async () => {
+  const ramps = [];
+  const advances = [];
+  const track = id => ({ id, track: { provider: 'local', title: id, url: 'http://127.0.0.1:12345/audio/' + id },
+    requester: { source: 'desktop', name: 'Host' } });
+  const [first, next] = ['first', 'next'].map(track);
+  const start = { ...snapshot, current: first, pending: [next], audioCrossfade: 4 };
+  const { element, publish } = openPlayer(Promise.resolve(start), {
+    advance: async (...args) => { advances.push(args); publish({ ...start, current: next, pending: [] }); },
+    playbackStarted: async () => {}, playbackStopped: async () => {}
+  }, {
+    AudioContext: class {},
+    createVolumeNormalizer: deck => ({
+      start() {}, stop() {}, async resume() {}, volume() {}, fade: (...args) => ramps.push([deck.id, ...args])
+    })
+  });
+  await tick();
+  element('play').dispatchEvent(new Event('click'));
+  await tick();
+  const oldDeck = element('audio');
+  Object.assign(oldDeck, { currentSrc: first.track.url, currentTime: 96.5, duration: 100 });
+  oldDeck.dispatchEvent(new Event('playing'));
+  oldDeck.dispatchEvent(new Event('timeupdate'));
+  await tick();
+  assert.deepEqual(advances, [['first', 'next']]);
+  assert.equal(oldDeck.paused, false);
+  const newDeck = element('audio-next');
+  assert.equal(newDeck.src, next.track.url);
+  assert.deepEqual(ramps.at(-1), ['audio-next', 0]);
+  newDeck.currentSrc = next.track.url;
+  newDeck.dispatchEvent(new Event('playing'));
+  assert.deepEqual(ramps.slice(-2), [['audio', 0, 3.5], ['audio-next', 1, 3.5]]);
+});
+
+test('OBS browser renderer shows selected media details, updates the theme and clears when idle', async () => {
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { removeAttribute() {} }));
+    return elements.get(id);
+  };
+  const css = new Map();
+  const card = element('card');
+  card.style = { setProperty: (name, value) => css.set(name, value) };
+  const appearance = { background: '#123456', text: '#ffffff', accent: '#00ffaa', opacity: 0.5, width: 500,
+    titleSize: 36, padding: 20, radius: 6, artworkSize: 96, avatarSize: 30, progressHeight: 8, dotSize: 14, progressDot: true };
+  const track = { id: 'first', title: 'Song', requester: 'Viewer', artwork: 'https://i1.sndcdn.com/art.jpg', appearance,
+    avatar: 'https://yt3.ggpht.com/viewer', progress: 0.25,
+    elapsed: 65, duration: 3720, level: 0.6, visualization: { mode: 'spectrum', values: new Array(28).fill(128) } };
+  const canvas = element('track-visualization');
+  const bars = [];
+  Object.assign(canvas, { width: 840, height: 100, getContext: () => ({
+    clearRect() {}, fillRect: (...args) => bars.push(args)
+  }) });
+  let data = track;
+  let pollFailed = false;
+  let now = 1000;
+  element('track-progress-wrap').style = { setProperty: (name, value) => css.set(name, value) };
+  let refresh;
+  const context = createContext({
+    document: { querySelector: () => card, getElementById: element },
+    AbortSignal,
+    Date: { now: () => now },
+    fetch: async () => ({ ok: !pollFailed, json: async () => data }),
+    setTimeout: callback => { refresh = callback; }
+  });
+  runInContext(readFileSync(join(ui, 'now-playing.js'), 'utf8'), context);
+  await tick();
+  assert.equal(card.hidden, false);
+  assert.equal(css.get('--background'), '#12345680');
+  assert.equal(css.get('--width'), '500px');
+  assert.equal(element('track-time').textContent, '1:05 / 1:02:00');
+  pollFailed = true;
+  await refresh();
+  assert.equal(card.hidden, false);
+  now += 8001;
+  await refresh();
+  assert.equal(card.hidden, true);
+  pollFailed = false;
+  await refresh();
+  assert.equal(css.get('--progress'), '25%');
+  assert.equal(css.get('--dot-size'), '14px');
+  assert.equal(element('track-progress-dot').hidden, false);
+  assert.equal(element('track-level').value, 0.6);
+  assert.equal(canvas.hidden, false);
+  assert.equal(bars.length, 56);
+  const image = element('track-artwork');
+  assert.equal(image.src, track.artwork);
+  image.dispatchEvent(new Event('load'));
+  assert.equal(image.hidden, false);
+  const avatar = element('requester-avatar');
+  assert.equal(avatar.src, track.avatar);
+  avatar.dispatchEvent(new Event('load'));
+  assert.equal(avatar.hidden, false);
+  data = { ...track, avatar: null, artwork: null, duration: null, progress: null, level: null, visualization: null,
+    appearance: { ...appearance, width: 720 } };
+  await refresh();
+  assert.equal(css.get('--width'), '720px');
+  assert.equal(element('track-time').textContent, '1:05 elapsed');
+  assert.equal(element('track-progress-wrap').hidden, true);
+  assert.equal(element('track-progress-dot').hidden, true);
+  assert.equal(avatar.hidden, true);
+  assert.equal(element('track-meter').hidden, true);
+  assert.equal(image.hidden, true);
+  assert.equal(canvas.hidden, true);
+  const outgoing = Object.assign(new EventTarget(), {
+    querySelector: () => null, querySelectorAll: () => [],
+    style: card.style, classList: { add: name => assert.equal(name, 'track-outgoing') },
+    setAttribute() {}, remove() { this.removed = true; }
+  });
+  Object.assign(card, {
+    cloneNode: () => outgoing, after: layer => assert.equal(layer, outgoing),
+    getBoundingClientRect: () => ({ width: 720 })
+  });
+  data = { ...data, transitioning: true };
+  await refresh();
+  assert.equal(card.hidden, false);
+  data = { ...data, id: 'second', title: 'Next', transitioning: false };
+  await refresh();
+  assert.equal(card.hidden, false);
+  assert.equal(element('track-title').textContent, 'Next');
+  assert.equal(outgoing.removed, undefined);
+  outgoing.dispatchEvent(new Event('animationend'));
+  assert.equal(outgoing.removed, true);
+  data = null;
+  await refresh();
+  assert.equal(card.hidden, true);
+});

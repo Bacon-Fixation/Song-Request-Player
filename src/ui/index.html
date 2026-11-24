@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Song Request Player</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="normalization.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="settings.js" defer></script>
+  <script src="help.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="mark" aria-hidden="true">♫</span><h1 id="app-title">Song Request Player</h1></div>
+    <div class="connections" aria-label="Chat connections">
+      <span>YouTube Chat <strong id="youtube">Checking.</strong></span>
+      <span>Twitch <strong id="twitch">Checking…</strong></span>
+      <span>Discord <strong id="discord">Checking…</strong></span>
+    </div>
+  </header>
+  <main>
+    <div class="tabs" role="tablist" aria-label="Song Request Player">
+      <button type="button" role="tab" id="player-tab" aria-controls="player-panel" aria-selected="true">Player</button>
+      <button type="button" role="tab" id="settings-tab" aria-controls="settings-panel" aria-selected="false" tabindex="-1">Settings</button>
+      <button type="button" role="tab" id="help-tab" aria-controls="help-panel" aria-selected="false" tabindex="-1">Help</button>
+    </div>
+    <div id="player-panel" role="tabpanel" aria-labelledby="player-tab">
+    <p id="notice" role="alert" hidden></p>
+    <p id="queue-recovery" class="settings-feedback" role="status" hidden></p>
+    <div class="workspace">
+      <section class="panel now" aria-labelledby="now-heading">
+        <header class="section-head"><h2 id="now-heading">Now Playing</h2><span id="phase" role="status">Ready</span></header>
+        <h3 id="title">Queue is empty</h3>
+        <p id="requester" class="muted"></p>
+        <div id="stage">
+          <p id="empty">Add a track link or an audio file to get started.</p>
+          <div id="embed" hidden></div>
+          <audio id="audio" hidden preload="metadata"></audio>
+          <audio id="audio-next" hidden preload="metadata"></audio>
+          <div id="match" hidden>
+            <p id="match-message">Choose a playable version for this Spotify request.</p>
+            <button id="spotify" type="button">View Spotify Track</button>
+            <div id="suggestions" hidden>
+              <form id="alternative-search">
+                <label for="alternative-title">Find a Version on YouTube</label>
+                <div class="inline"><input id="alternative-title" type="text" maxlength="160" placeholder="Use the track title or enter title and artist"><button type="submit">Find on YouTube</button></div>
+              </form>
+              <p id="search-status" class="muted" role="status"></p>
+              <ul id="alternative-results"></ul>
+            </div>
+            <form id="replacement">
+              <label for="replacement-link">Replacement Link</label>
+              <div class="inline"><input id="replacement-link" type="url" placeholder="YouTube or SoundCloud track URL" required><button type="submit">Use Link</button></div>
+            </form>
+            <button id="replacement-file" type="button">Choose Audio File</button>
+          </div>
+        </div>
+        <div class="transport">
+          <button type="button" class="primary" id="play" disabled>Start Playback</button>
+          <button type="button" id="skip" disabled>Skip</button>
+          <label class="volume" for="volume">Volume <input id="volume" type="range" min="0" max="100" value="65"><output id="volume-value" for="volume">65%</output></label>
+        </div>
+        <label class="normalization"><input id="normalize-volume" type="checkbox" checked disabled> Normalize Volume</label>
+        <p class="muted" id="normalization-sources">Applies to local audio files and YouTube in yt-dlp Audio mode.</p>
+        <div class="settings-actions">
+          <button type="button" id="copy-obs-overlay" disabled>Copy OBS Overlay URL</button>
+          <span class="muted" id="obs-overlay-status" role="status"></span>
+        </div>
+        <p class="muted" id="obs-overlay-error" role="status"></p>
+      </section>
+      <section class="panel requests" aria-labelledby="queue-heading">
+        <header class="section-head"><h2 id="queue-heading">Up Next</h2><span id="count">0 waiting</span></header>
+        <label class="normalization"><input id="chat-requests-open" type="checkbox" checked disabled> Accept Chat Requests</label>
+        <form id="add">
+          <label for="request-service">Request Service</label>
+          <select id="request-service">
+            <option value="auto">Automatic</option>
+            <option value="youtube">YouTube</option>
+            <option value="soundcloud">SoundCloud (Track Link)</option>
+            <option value="spotify">Spotify</option>
+          </select>
+          <label for="link">Song Title or Track Link</label>
+          <div class="inline"><input id="link" type="text" maxlength="2048" placeholder="Title and artist, or a track URL" required><button type="submit">Add Request</button></div>
+        </form>
+        <button id="local" type="button">Add Audio File</button>
+        <div class="settings-actions">
+          <button id="spotify-connect" type="button" disabled>Connect Spotify</button>
+          <button id="spotify-export" type="button" disabled>Create Spotify Playlist</button>
+          <button id="spotify-open-playlist" type="button" hidden>Open Spotify Playlist</button>
+        </div>
+        <p id="spotify-playlist-result" class="muted" role="status"></p>
+        <div class="settings-actions">
+          <button id="save-queue" type="button" disabled>Save Queue</button>
+          <button id="load-queue" type="button" disabled>Load Queue</button>
+          <span id="queue-file-status" class="muted" role="status"></span>
+        </div>
+        <p id="empty-queue" class="muted">Requests from chat will appear here.</p>
+        <ol id="queue"></ol>
+      </section>
+    </div>
+    </div>
+    <section id="settings-panel" class="panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
+      <header class="section-head"><h2>Settings</h2></header>
+      <form id="settings-form" autocomplete="off">
+        <fieldset id="settings-controls" disabled>
+          <nav class="settings-categories" aria-label="Settings categories">
+            <button type="button" data-settings-category aria-controls="settings-connections" aria-pressed="true">Connections</button>
+            <button type="button" data-settings-category aria-controls="settings-twitch-rewards" aria-pressed="false">Twitch Rewards</button>
+            <button type="button" data-settings-category aria-controls="settings-requests" aria-pressed="false">Requests</button>
+            <button type="button" data-settings-category aria-controls="settings-commands" aria-pressed="false">Chat Commands</button>
+            <button type="button" data-settings-category aria-controls="settings-playback" aria-pressed="false">Playback</button>
+            <button type="button" data-settings-category aria-controls="settings-overlay" aria-pressed="false">OBS Overlay</button>
+            <button type="button" data-settings-category aria-controls="settings-transfer" aria-pressed="false">Backups</button>
+          </nav>
+          <div id="settings-connections" class="settings-grid">
+            <section aria-labelledby="twitch-settings">
+              <h2 id="twitch-settings">Twitch</h2>
+              <label>Channel <input name="TWITCH_CHANNEL" type="text" maxlength="26" spellcheck="false"></label>
+              <label>Twitch User Access Token <input name="TWITCH_OAUTH_TOKEN" type="password" data-credential maxlength="4096" autocomplete="new-password"></label>
+              <label class="checkbox" hidden><input name="clear_TWITCH_OAUTH_TOKEN" type="checkbox"> Clear Saved Twitch Token</label>
+            </section>
+            <section aria-labelledby="discord-settings">
+              <h2 id="discord-settings">Discord</h2>
+              <label>Guild ID <input name="DISCORD_GUILD_ID" type="text" inputmode="numeric" spellcheck="false"></label>
+              <label>Channel ID (Optional) <input name="DISCORD_CHANNEL_ID" type="text" inputmode="numeric" spellcheck="false"></label>
+              <label>Bot Token <input name="DISCORD_BOT_TOKEN" type="password" data-credential maxlength="4096" autocomplete="new-password"></label>
+              <label class="checkbox" hidden><input name="clear_DISCORD_BOT_TOKEN" type="checkbox"> Clear Saved Discord Token</label>
+            </section>
+            <section aria-labelledby="youtube-settings">
+              <h2 id="youtube-settings">YouTube Live Chat</h2>
+              <label>Livestream URL (Optional) <input name="YOUTUBE_LIVE_VIDEO" type="text" maxlength="2048" placeholder="YouTube livestream link or video ID" spellcheck="false"></label>
+              <p class="muted">Set the API key under Playback. Clear the livestream URL to disconnect.</p>
+            </section>
+          </div>
+          <div id="settings-twitch-rewards" class="settings-grid" hidden>
+            <section aria-labelledby="reward-settings">
+              <h2 id="reward-settings">Channel Point Requests</h2>
+              <p class="settings-connection" role="status"><strong>Connection</strong> <span id="twitchRewards">Disabled</span></p>
+              <button type="button" id="retry-twitch-rewards">Retry Connection</button>
+              <label>Reward Requests <select name="TWITCH_REWARDS_ENABLED"><option value="off">Off</option><option value="on">On</option></select></label>
+              <p class="muted">Save one broadcaster token in <strong>Connections → Twitch</strong> with <code>user:read:chat</code>, <code>user:write:chat</code>, and <code>channel:read:redemptions</code>. While Reward Requests is On, Twitch ignores the song-request chat command. Queue commands still work. For moderator and VIP limits on reward requests, add <code>moderation:read</code> and <code>channel:read:vips</code> as needed.</p>
+            </section>
+            <section aria-labelledby="reward-picker-heading">
+              <h2 id="reward-picker-heading">Eligible Rewards</h2>
+              <p class="muted">Create an enabled custom reward in Twitch and turn on <strong>Require Viewer to Enter Text</strong>. Ask viewers for a song title and artist or a track link.</p>
+              <button type="button" id="load-twitch-rewards">Load Rewards</button>
+              <div id="reward-picker" hidden>
+                <label>Available Reward <select id="available-twitch-rewards"></select></label>
+                <button type="button" id="add-twitch-reward">Add Reward</button>
+              </div>
+              <p id="reward-picker-status" class="muted" role="status"></p>
+              <label>Accepted Reward IDs <textarea name="TWITCH_REWARD_IDS" rows="4" maxlength="4096" spellcheck="false" placeholder="One reward ID per line"></textarea></label>
+              <p class="muted">Queue limits, cooldowns, and content filters apply. Manage fulfillment and refunds in Twitch.</p>
+            </section>
+          </div>
+          <div id="settings-requests" class="settings-grid" hidden>
+            <section aria-labelledby="queue-settings">
+              <h2 id="queue-settings">Request Limits</h2>
+              <label>Queue Limit <input name="QUEUE_LIMIT" type="number" min="1" max="500" required></label>
+              <label>Per-Viewer Limit <input name="PER_VIEWER_LIMIT" type="number" min="1" max="100" required></label>
+              <label>Request Cooldown (Seconds) <input name="REQUEST_COOLDOWN_SECONDS" type="number" min="0" max="3600" required></label>
+              <label>Twitch Broadcaster Limit <input name="TWITCH_BROADCASTER_TRACK_LIMIT" type="number" min="0" max="100" placeholder="Use per-viewer limit"></label>
+              <label>Twitch Moderator Limit <input name="TWITCH_MOD_TRACK_LIMIT" type="number" min="0" max="100" placeholder="Use per-viewer limit"></label>
+              <label>Twitch VIP Limit <input name="TWITCH_VIP_TRACK_LIMIT" type="number" min="0" max="100" placeholder="Use per-viewer limit"></label>
+              <p class="muted">Leave blank to use the per-viewer limit. Enter 0 for a per-viewer exemption. The total queue limit still applies.</p>
+              <label>Start on First Chat Request <select name="AUTO_PLAY_REQUESTS"><option value="off">Off</option><option value="on">On</option></select></label>
+            </section>
+            <section aria-labelledby="request-filter-settings">
+              <h2 id="request-filter-settings">Content Filters</h2>
+              <label>Explicit &amp; Age-Restricted Tracks
+                <select name="EXPLICIT_REQUESTS">
+                  <option value="allow">Allow All</option>
+                  <option value="block">Block Known Explicit &amp; Age-Restricted</option>
+                  <option value="require-flag">Require a Provider Non-Explicit Flag</option>
+                </select>
+              </label>
+              <label>Blocked Artists <textarea name="BLOCKED_ARTISTS" rows="4" maxlength="4096" placeholder="One artist per line" spellcheck="false"></textarea></label>
+              <p class="muted">These filters apply to new chat requests. Artist matching depends on the track information available.</p>
+            </section>
+            <section aria-labelledby="reply-settings">
+              <h2 id="reply-settings">Request Confirmations</h2>
+              <label>Title <select name="REPLY_TITLE"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Artist <select name="REPLY_ARTIST"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Album <select name="REPLY_ALBUM"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Original Music Service <select name="REPLY_ORIGINAL_SERVICE"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Queue Position <select name="REPLY_QUEUE_POSITION"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <p class="muted">Twitch and Discord include the selected fields. The queue position is the waiting number when the request is accepted.</p>
+            </section>
+            <section aria-labelledby="queue-permission-settings">
+              <h2 id="queue-permission-settings">Chat Queue Permissions</h2>
+              <label>Remove Own Requests <select name="QUEUE_REMOVE_OWN"><option value="everyone">Everyone</option><option value="moderators">Moderators and Owners</option><option value="owners">Owners Only</option><option value="off">Nobody</option></select></label>
+              <label>Remove Any Request by Position <select name="QUEUE_REMOVE_ANY"><option value="moderators">Moderators and Owners</option><option value="owners">Owners Only</option><option value="off">Nobody</option></select></label>
+              <label>Open, Close, and Bump <select name="QUEUE_MANAGE"><option value="moderators">Moderators and Owners</option><option value="owners">Owners Only</option><option value="off">Nobody</option></select></label>
+              <label>Skip Current Track <select name="QUEUE_SKIP"><option value="inherit">Use Queue Management Permission</option><option value="moderators">Moderators and Owners</option><option value="owners">Owners Only</option><option value="off">Nobody</option></select></label>
+              <p class="muted">Use the configured skip shortcut or the skip action under each platform’s queue command.</p>
+            </section>
+          </div>
+          <div id="settings-commands" class="settings-grid" hidden>
+            <section aria-labelledby="twitch-settings-commands">
+              <h2 id="twitch-settings-commands">Twitch Commands</h2>
+              <label>Request Command <input name="TWITCH_REQUEST_COMMAND" type="text" placeholder="!sr" spellcheck="false"></label>
+              <label>Queue Command <input name="TWITCH_QUEUE_COMMAND" type="text" placeholder="!songqueue" spellcheck="false"></label>
+            </section>
+            <section aria-labelledby="discord-settings-commands">
+              <h2 id="discord-settings-commands">Discord Slash Commands</h2>
+              <label>Request Slash Command <input name="DISCORD_REQUEST_COMMAND" type="text" maxlength="33" placeholder="/songrequest" spellcheck="false"></label>
+              <label>Queue Slash Command <input name="DISCORD_QUEUE_COMMAND" type="text" maxlength="33" placeholder="/songqueue" spellcheck="false"></label>
+            </section>
+            <section aria-labelledby="youtube-settings-commands">
+              <h2 id="youtube-settings-commands">YouTube Live Commands</h2>
+              <label>Live Chat Request Command <input name="YOUTUBE_REQUEST_COMMAND" type="text" placeholder="!sr" spellcheck="false"></label>
+              <label>Live Chat Queue Command <input name="YOUTUBE_QUEUE_COMMAND" type="text" maxlength="33" placeholder="!songqueue" spellcheck="false"></label>
+            </section>
+            <section class="settings-wide" aria-labelledby="shortcut-settings">
+              <h2 id="shortcut-settings">Twitch &amp; YouTube Queue Shortcuts</h2>
+              <p class="muted">Enter a shortcut such as !next or ^remove, or clear it to disable the shortcut. Request and queue command names take priority if they overlap. YouTube accepts remove, skip, open, close, and move without sending replies.</p>
+              <div class="settings-fields">
+              <label>Help <input name="CHAT_SHORTCUT_HELP" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Now Playing <input name="CHAT_SHORTCUT_NOW" type="text" maxlength="33" spellcheck="false"></label>
+              <label>List Queue <input name="CHAT_SHORTCUT_LIST" type="text" maxlength="33" spellcheck="false"></label>
+              <label>My Requests <input name="CHAT_SHORTCUT_MINE" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Remove Request <input name="CHAT_SHORTCUT_REMOVE" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Recent Tracks <input name="CHAT_SHORTCUT_RECENT" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Queue Status <input name="CHAT_SHORTCUT_STATUS" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Open Requests <input name="CHAT_SHORTCUT_OPEN" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Close Requests <input name="CHAT_SHORTCUT_CLOSE" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Skip Track <input name="CHAT_SHORTCUT_SKIP" type="text" maxlength="33" spellcheck="false"></label>
+              <label>Move Track to Front <input name="CHAT_SHORTCUT_BUMP" type="text" maxlength="33" spellcheck="false"></label>
+              </div>
+            </section>
+          </div>
+          <div id="settings-playback" class="settings-grid" hidden>
+            <section aria-labelledby="audio-transition-settings">
+              <h2 id="audio-transition-settings">Audio Transitions</h2>
+              <label>Crossfade Duration (Seconds) <input name="AUDIO_CROSSFADE_SECONDS" type="number" min="0" max="10" required></label>
+              <p class="muted">Set 0 to turn off blending. Crossfade works between local audio files and YouTube tracks in yt-dlp Audio mode.</p>
+            </section>
+            <section aria-labelledby="youtube-playback-settings">
+              <h2 id="youtube-playback-settings">YouTube</h2>
+              <label>Playback Method
+                <select name="YOUTUBE_PLAYBACK">
+                  <option value="embed">Embedded Player</option>
+                  <option value="yt-dlp">yt-dlp Audio</option>
+                </select>
+              </label>
+              <label>API Key (Optional) <input name="YOUTUBE_API_KEY" type="password" data-credential maxlength="4096" autocomplete="new-password"></label>
+              <label class="checkbox" hidden><input name="clear_YOUTUBE_API_KEY" type="checkbox"> Clear Saved YouTube API Key</label>
+              <label>YouTube Music Only <select name="YOUTUBE_MUSIC_ONLY"><option value="off">Off</option><option value="on">On</option></select></label>
+              <p class="muted">Verify new YouTube links, search results, and replacements against YouTube’s Music category. Requires a YouTube Data API key. Save and restart to apply.</p>
+              <label>Region Code <input name="YOUTUBE_REGION_CODE" type="text" minlength="2" maxlength="2" spellcheck="false"></label>
+            </section>
+            <section aria-labelledby="spotify-settings">
+              <h2 id="spotify-settings">Spotify</h2>
+              <label>Spotify to YouTube <select name="SPOTIFY_YOUTUBE_AUTO"><option value="off">Choose a Version Manually</option><option value="on">Auto-Pick a Close Match</option></select></label>
+              <p class="muted">Auto-pick checks new Spotify links and retries unmatched requests when they become current. It selects a matching title from the artist's channel when possible. Other results stay available for review.</p>
+              <label>Client ID <input name="SPOTIFY_CLIENT_ID" type="text" maxlength="32" spellcheck="false"></label>
+              <p class="muted">Register <code>http://127.0.0.1:43827/spotify/callback</code> as the redirect URI. Save, restart, then select Connect Spotify in the Player tab.</p>
+            </section>
+          </div>
+          <div id="settings-overlay" class="settings-grid" hidden>
+            <section aria-labelledby="obs-appearance-settings">
+              <h2 id="obs-appearance-settings">Appearance</h2>
+              <div class="overlay-colors">
+                <label>Background <input name="OBS_BACKGROUND" type="color"></label>
+                <label>Text <input name="OBS_TEXT" type="color"></label>
+                <label>Accent <input name="OBS_ACCENT" type="color"></label>
+              </div>
+              <label>Background Opacity (%) <input name="OBS_OPACITY" type="number" min="0" max="100" required></label>
+              <label>Card Width (px) <input name="OBS_WIDTH" type="number" min="240" max="1440" required></label>
+              <label>Title Size (px) <input name="OBS_TITLE_SIZE" type="number" min="16" max="72" required></label>
+              <label>Card Padding (px) <input name="OBS_CARD_PADDING" type="number" min="4" max="48" required></label>
+              <label>Corner Radius (px) <input name="OBS_CARD_RADIUS" type="number" min="0" max="48" required></label>
+              <label>Artwork Size (px) <input name="OBS_ARTWORK_SIZE" type="number" min="32" max="240" required></label>
+            </section>
+            <section aria-labelledby="obs-content-settings">
+              <h2 id="obs-content-settings">Track Details</h2>
+              <label>Track Artwork <select name="OBS_ARTWORK"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Requester Name <select name="OBS_REQUESTER_NAME"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Requester Avatar <select name="OBS_REQUESTER_AVATAR"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Avatar Size (px) <input name="OBS_AVATAR_SIZE" type="number" min="16" max="64" required></label>
+              <label>Elapsed Time <select name="OBS_ELAPSED"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Track Length <select name="OBS_DURATION"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <p class="muted">Changes apply when saved. Expand the OBS Browser Source dimensions if the card is clipped.</p>
+            </section>
+            <section aria-labelledby="obs-progress-settings">
+              <h2 id="obs-progress-settings">Progress Bar</h2>
+              <label>Progress Bar <select name="OBS_PROGRESS"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Bar Thickness (px) <input name="OBS_PROGRESS_HEIGHT" type="number" min="2" max="20" required></label>
+              <label>Progress Dot <select name="OBS_PROGRESS_DOT"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Dot Size (px) <input name="OBS_PROGRESS_DOT_SIZE" type="number" min="6" max="32" required></label>
+            </section>
+            <section aria-labelledby="obs-transitions-settings">
+              <h2 id="obs-transitions-settings">Track Transitions</h2>
+              <label>Track Transition <select name="OBS_TRANSITION"><option value="crossfade">Crossfade</option><option value="cut">Cut</option></select></label>
+              <label>Crossfade Duration (Milliseconds) <input name="OBS_TRANSITION_MS" type="number" min="100" max="2500" required></label>
+              <label>Hold Previous Card (Seconds) <input name="OBS_TRANSITION_HOLD" type="number" min="0" max="30" required></label>
+            </section>
+            <section aria-labelledby="obs-visualization-settings">
+              <h2 id="obs-visualization-settings">Audio Visualization</h2>
+              <label>VU Meter <select name="OBS_METER"><option value="on">Show</option><option value="off">Hide</option></select></label>
+              <label>Audio Visualization <select name="OBS_VISUALIZATION"><option value="off">Off</option><option value="spectrum">Spectrum</option><option value="waveform">Waveform</option></select></label>
+            </section>
+          </div>
+          <div id="settings-transfer" class="settings-grid" hidden>
+            <section aria-labelledby="settings-backup-heading">
+              <h2 id="settings-backup-heading">Settings Backups</h2>
+              <div class="settings-actions">
+                <button type="button" id="settings-import">Import Settings</button>
+                <button type="button" id="settings-export">Export Saved Settings</button>
+              </div>
+              <label class="checkbox"><input id="export-credentials" type="checkbox"> Include Credentials in Plain Text</label>
+            </section>
+          </div>
+          <div class="settings-footer">
+            <p id="settings-error" class="settings-feedback" role="alert" hidden></p>
+            <div class="settings-actions">
+              <button type="submit" class="primary">Save Settings</button>
+              <button type="button" id="restart-app" hidden>Restart App</button>
+              <p id="settings-status" class="muted" role="status"></p>
+            </div>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+    <section id="help-panel" class="panel" role="tabpanel" aria-labelledby="help-tab" hidden>
+      <header class="section-head"><h2>Help</h2></header>
+      <div class="help-content">
+        <section class="setup" aria-labelledby="setup-heading">
+          <h2 id="setup-heading">Setup Wizard</h2>
+          <p class="muted">Choose a service to get its credentials and save them here. You can skip any service. Saved bot tokens are encrypted on this computer.</p>
+          <nav class="setup-steps" aria-label="Setup steps">
+            <button type="button" data-step="spotify" aria-current="step">Spotify</button>
+            <button type="button" data-step="discord">Discord</button>
+            <button type="button" data-step="twitch">Twitch</button>
+            <button type="button" data-step="finish">Finish</button>
+          </nav>
+          <form id="setup-form" autocomplete="off">
+            <fieldset class="setup-step" data-provider="spotify" disabled>
+              <legend>Spotify App and Client ID</legend>
+              <ol>
+                <li>Open the <button type="button" class="help-link" data-help-link="spotify">Spotify Developer Dashboard</button>. Create an app and select <strong>Web API</strong>.</li>
+                <li>Add the redirect URI below under <strong>Redirect URIs</strong> and save it. Use the full address including the port and path.</li>
+                <li>Open the app's <strong>Settings</strong> and paste its <strong>Client ID</strong> below. The player uses Spotify sign-in without a client secret.</li>
+              </ol>
+              <div class="setup-copy"><code id="setup-spotify-uri"></code> <button type="button" id="copy-spotify-uri" disabled>Copy Redirect URI</button></div>
+              <p class="muted">A Spotify Development Mode app needs an owner with active Premium. Add other signing-in accounts under <strong>User Management</strong>. Choose <strong>Skip</strong> to use public track links without signing in. See <strong>Spotify API Access and Premium</strong> below.</p>
+              <label>Client ID <input name="SPOTIFY_CLIENT_ID" type="text" maxlength="32" spellcheck="false" required></label>
+            </fieldset>
+            <fieldset class="setup-step" data-provider="discord" hidden disabled>
+              <legend>Discord Bot and Server</legend>
+              <ol>
+                <li>Open the <button type="button" class="help-link" data-help-link="discord">Discord Developer Portal</button>, create an application, then open its <strong>Bot</strong> page. Use <strong>Reset Token</strong> to generate a bot token if you need one. Resetting invalidates the previous token.</li>
+                <li>In <strong>Installation</strong>, enable <strong>Guild Install</strong>. Select <strong>Discord Provided Link</strong> and add the <code>bot</code> and <code>applications.commands</code> scopes under Guild Install. Open the install link and add the bot to your server. This app uses slash commands with the Guilds intent, so you can leave privileged intents off.</li>
+                <li>In Discord, open <strong>User Settings → Advanced</strong> and enable <strong>Developer Mode</strong>. Right-click your server for <strong>Copy Server ID</strong>. For a dedicated request channel, right-click it for <strong>Copy Channel ID</strong>.</li>
+              </ol>
+              <div class="setup-fields">
+                <label>Bot Token <input name="DISCORD_BOT_TOKEN" type="password" data-credential maxlength="4096" pattern="\S+" autocomplete="new-password" required></label>
+                <label>Guild ID <input name="DISCORD_GUILD_ID" type="text" inputmode="numeric" maxlength="20" pattern="[0-9]{17,20}" title="A 17 to 20 digit server ID" required></label>
+                <label>Channel ID (Optional) <input name="DISCORD_CHANNEL_ID" type="text" inputmode="numeric" maxlength="20" pattern="[0-9]{17,20}" title="A 17 to 20 digit channel ID"></label>
+                <label>Request Slash Command <input name="DISCORD_REQUEST_COMMAND" type="text" maxlength="33" placeholder="/songrequest" spellcheck="false"></label>
+                <label>Queue Slash Command <input name="DISCORD_QUEUE_COMMAND" type="text" maxlength="33" placeholder="/songqueue" spellcheck="false"></label>
+              </div>
+            </fieldset>
+            <fieldset class="setup-step" data-provider="twitch" hidden disabled>
+              <legend>Twitch Bot and Channel</legend>
+              <ol>
+                <li>Enable two-factor authentication on your developer account and register an application in the <button type="button" class="help-link" data-help-link="twitch">Twitch Developer Console</button>. For the Twitch CLI, register <code>http://localhost:3000</code> as its OAuth Redirect URL.</li>
+                <li>Install the <button type="button" class="help-link" data-help-link="twitch-cli">Twitch CLI</button>. Run <code>twitch configure</code> with your Twitch app's Client ID and Client Secret, then run the command below.</li>
+                <li>Authorize with the Twitch account that will send chat replies. For Channel Points, authorize as the broadcaster and add the rewards scope shown below. Paste the CLI’s <strong>User Access Token</strong> and enter the stream’s channel login.</li>
+              </ol>
+              <p>Chat only: <code>twitch token -u -s 'user:read:chat user:write:chat'</code></p>
+              <p>Chat and Channel Points: <code>twitch token -u -s 'user:read:chat user:write:chat channel:read:redemptions'</code></p>
+              <div class="setup-fields">
+                <label>Channel <input name="TWITCH_CHANNEL" type="text" maxlength="26" pattern="#?[A-Za-z0-9_]{1,25}" spellcheck="false" required></label>
+                <label>Twitch User Access Token <input name="TWITCH_OAUTH_TOKEN" type="password" data-credential maxlength="4096" pattern="([Oo][Aa][Uu][Tt][Hh]:)?[A-Za-z0-9]+" autocomplete="new-password" required></label>
+                <label>Request Command <input name="TWITCH_REQUEST_COMMAND" type="text" placeholder="!sr" spellcheck="false"></label>
+                <label>Queue Command <input name="TWITCH_QUEUE_COMMAND" type="text" placeholder="!songqueue" spellcheck="false"></label>
+              </div>
+            </fieldset>
+            <section id="setup-finish" aria-labelledby="finish-heading" hidden>
+              <h2 id="finish-heading">Check Your Setup</h2>
+              <ul class="setup-summary">
+                <li><strong>Spotify</strong> <span id="setup-spotify-status"></span> <button type="button" id="setup-connect-spotify" disabled>Connect Spotify</button></li>
+                <li><strong>Discord</strong> <span id="setup-discord-status"></span> <button type="button" data-reconnect="discord" hidden>Retry Discord</button></li>
+                <li><strong>Twitch</strong> <span id="setup-twitch-status"></span> <button type="button" data-reconnect="twitch" hidden>Retry Twitch</button></li>
+                <li><strong>YouTube Chat</strong> <span id="setup-youtube-status"></span> <button type="button" data-reconnect="youtube" hidden>Retry YouTube Chat</button></li>
+              </ul>
+              <p class="muted">Twitch and Discord connect when you save their settings. Test Discord with <code data-queue-platform="discord">/songqueue</code> and Twitch with <code data-queue-platform="twitch">!songqueue</code>. After restarting for a Spotify Client ID change, connect Spotify here or from the Player tab.</p>
+            </section>
+            <div class="settings-actions">
+              <button type="submit" id="setup-save" class="primary" disabled>Save and Continue</button>
+              <button type="button" id="setup-next">Skip</button>
+              <button type="button" id="setup-restart" hidden>Restart App</button>
+            </div>
+          </form>
+          <p id="setup-status" class="muted" role="status"></p>
+          <p id="setup-error" class="settings-feedback" role="alert" hidden></p>
+        </section>
+        <details>
+          <summary>Twitch Chat, Channel Points, and Role Limits</summary>
+          <p>Use the <strong>Twitch</strong> step above to set up EventSub chat. Replace tokens that only have the former IRC scopes. The app receives chat commands and reward events through EventSub and sends replies through Twitch’s chat API.</p>
+          <ol>
+            <li>Create and enable a custom Channel Points reward in Twitch. Require viewers to enter text and ask for a song title and artist or a track URL.</li>
+            <li>Save the channel login and the combined broadcaster token under <strong>Settings → Connections → Twitch</strong>. The same token is used for chat replies and Channel Points.</li>
+            <li>Select <strong>Load Rewards</strong>, add your chosen rewards, turn on <strong>Reward Requests</strong>, and save. Look for <strong>Listening for redemptions</strong>. While Reward Requests is On, Twitch ignores the song-request chat command. Queue commands still work. Manage fulfillment and refunds in Twitch.</li>
+          </ol>
+          <p>In <strong>Settings → Requests → Request Limits</strong>, set broadcaster, moderator, and VIP limits. Blank inherits the viewer limit. Enter <code>0</code> to exempt the role from its individual cap. Playing and waiting tracks count. The total queue limit, cooldown, and filters still apply.</p>
+          <p>For reward requests, add <code>moderation:read</code> or <code>channel:read:vips</code> to the same broadcaster token to verify moderators or VIPs, respectively. Unverified roles use the viewer limit.</p>
+        </details>
+        <details>
+          <summary>YouTube Live Chat Requests</summary>
+          <p>In Settings, save a YouTube Data API v3 key under <strong>Playback</strong> and the livestream URL under <strong>Connections</strong>. Viewers can use <code id="help-youtube-request-command">!sr</code> followed by a song title or track link. Accepted songs appear in <strong>Up Next</strong>.</p>
+        </details>
+        <details>
+          <summary>YouTube API Key and Playback</summary>
+          <p>YouTube links and title search work without a key. For official search and up-front embedding checks, open the <button type="button" class="help-link" data-help-link="google">Google Cloud Console</button>. Select or create a project, open <strong>APIs &amp; Services → Library</strong>, and enable <strong>YouTube Data API v3</strong>.</p>
+          <p>Under <strong>APIs &amp; Services → Credentials</strong>, choose <strong>Create Credentials → API Key</strong>. Restrict the key to <strong>YouTube Data API v3</strong>. Paste it into the YouTube section of <strong>Settings</strong>, set your two-letter region code, then save and restart.</p>
+          <p>Turn on <strong>YouTube Music Only</strong> under <strong>Settings → Playback → YouTube</strong> to limit new YouTube requests, replacements, and imported tracks to YouTube’s Music category. The restriction requires an API key, and YouTube tracks without a verified category are rejected while it is on.</p>
+          <p>If an embedded video is blocked, select an alternative from the Player tab or try the <strong>yt-dlp Audio</strong> playback setting. Source installs on Windows may download the playback tools on first use.</p>
+        </details>
+        <details>
+          <summary>Song Requests and Queue Commands</summary>
+          <ul>
+            <li><strong>Desktop</strong> Use <strong>Add Request</strong> for a link or a title and artist. Use <strong>Add Audio File</strong> for a local track. Select <strong>Start Playback</strong> to start the queue.</li>
+            <li><strong>Discord</strong> Use <code id="help-discord-request-command">/songrequest</code> with a song title or track URL in <code>query</code>. The <code>service</code> option is optional. If the command is missing, check the server ID and bot installation, then use <strong>Retry Discord</strong> in the wizard.</li>
+            <li><strong>Twitch</strong> When Reward Requests is off, use <code>!sr Daft Punk One More Time</code> or <code>!sr spotify: Daft Punk One More Time</code>. If you changed the request command, use that command in place of <code>!sr</code>.</li>
+            <li><strong>Queue Commands</strong> Use <code data-queue-platform="twitch" data-queue-args=" help">!songqueue help</code> on Twitch or <code data-queue-platform="discord" data-queue-args=" action:help">/songqueue action:help</code> on Discord. Use <code>list</code> to see waiting positions, <code>mine</code> to find yours, and <code>remove</code> with no position to withdraw your latest waiting request. Change either command in Settings.</li>
+            <li><strong>Remove a Waiting Request</strong> On Twitch, use <code data-queue-platform="twitch" data-queue-args=" remove 2">!songqueue remove 2</code>. On Discord, use <code data-queue-platform="discord" data-queue-args=" action:remove position:2">/songqueue action:remove position:2</code>. On YouTube, use <code data-queue-platform="youtube" data-queue-args=" remove 2">!songqueue remove 2</code>. Omit the position to remove your latest waiting request.</li>
+            <li><strong>Skip the Current Track</strong> Use <code data-queue-platform="twitch" data-queue-args=" skip">!songqueue skip</code> on Twitch, <code data-queue-platform="discord" data-queue-args=" action:skip">/songqueue action:skip</code> on Discord, or <code data-queue-platform="youtube" data-queue-args=" skip">!songqueue skip</code> on YouTube. Change or disable <code>!skip</code> and <code>!remove</code> under <strong>Settings → Chat Commands → Twitch &amp; YouTube Queue Shortcuts</strong>.</li>
+            <li><strong>Moderation</strong> Set who can remove tracks and manage the queue under <strong>Settings → Requests</strong>. Queue positions count waiting tracks, starting at 1.</li>
+            <li><strong>SoundCloud</strong> Paste a full public track link. No API key is needed.</li>
+            <li><strong>Spotify</strong> Connect for title search. With Spotify tracks in the queue, choose <strong>Create Spotify Playlist</strong>, then <strong>Open Spotify Playlist</strong> and start playback in Spotify. To play a Spotify request in this app, select <strong>Find on YouTube</strong> while it is current, then choose <strong>Use Version</strong>.</li>
+          </ul>
+        </details>
+        <details>
+          <summary>Spotify API Access and Premium</summary>
+          <p><strong>Development Mode.</strong> The Spotify account that owns the developer app needs active Premium. A Free owner account or a lapsed subscription means the app loses Web API access, including Spotify title search, signed-in track lookup, and playlist creation. Other signing-in accounts must be on the app’s allowlist in <strong>User Management</strong>. Sign-in can succeed even if an unlisted account receives an API <code>403</code>.</p>
+          <p><strong>Without Spotify sign-in.</strong> Submit a full <code>open.spotify.com/track/…</code> link. Public Spotify data may supply the title and artist. When it becomes current, choose <strong>Find on YouTube</strong> and <strong>Use Version</strong>. Add the artist to the search if it is missing. To try a match automatically, choose <strong>Auto-Pick a Close Match</strong> under <strong>Settings → Playback → Spotify</strong>. YouTube links and YouTube title search also work directly.</p>
+          <p><strong>Playlist export.</strong> With Spotify API access, choose <strong>Create Spotify Playlist</strong> to save the queue’s Spotify tracks to a new private playlist. <strong>Open Spotify Playlist</strong> opens it in Spotify. For a stream, use a playable source in the player that you have permission to broadcast.</p>
+          <button type="button" class="help-link" data-help-link="spotify-quota">Spotify’s API Access Requirements</button>
+        </details>
+        <details>
+          <summary>Show Now Playing in OBS</summary>
+          <p>In the Player tab, select <strong>Copy OBS Overlay URL</strong>. On the same PC, add a <strong>Browser Source</strong> in OBS, leave <strong>Local File</strong> off, and paste the URL. Start with a width of 640 and a height of 200. If OBS was open before the player, refresh the source once the player is running.</p>
+          <p>Customize the card, requester avatar, progress bar and dot, and audio visualization in <strong>Settings → OBS Overlay</strong>. Live VU, spectrum, and waveform are available with local files and YouTube in yt-dlp Audio mode. For a SoundCloud embed, choose <strong>Waveform</strong> to show the published track shape when available. The widget supplies playback timing and artwork, while live VU and spectrum require audio samples. Try a height of 240 if you enable audio visualization.</p>
+          <p>Adding a waiting song keeps the current card visible. The overlay also holds the last card during brief connection failures. Use <strong>Settings → OBS Overlay → Track Transitions</strong> to adjust the card crossfade and how long to hold the previous song. To blend audio, use <strong>Settings → Playback → Audio Transitions</strong>. Audio crossfade works between local files and YouTube tracks in yt-dlp Audio mode.</p>
+        </details>
+        <details>
+          <summary>Capture Audio in OBS</summary>
+          <p>Start a track in the player. In OBS on Windows, add <strong>Application Audio Capture</strong> and select the Song Request Player window. A source install may appear as <code>electron.exe</code>. Check the Audio Mixer and make a short test recording. If Desktop Audio is also capturing the player, remove the duplicate from your mix.</p>
+          <p>Use music you have permission to broadcast. <button type="button" class="help-link" data-help-link="obs">Open the OBS Audio Capture Guide</button></p>
+        </details>
+        <details>
+          <summary>Back Up or Replace Credentials</summary>
+          <p>Use <strong>Export Saved Settings</strong> and <strong>Import Settings</strong> on the Settings tab to migrate configuration. Exports omit credentials by default. If you include them, keep the plain-text export private.</p>
+          <p>To replace a token, enter its new value in Settings or rerun its wizard step. To remove it, use the corresponding <strong>Clear Saved</strong> checkbox in Settings and save.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
