@@ -37,7 +37,9 @@ body {
   box-shadow: 0 3px 12px #0006;
 }
 
-[hidden] { display: none !important; }
+[hidden] {
+  display: none !important;
+}
 
 .track-outgoing {
   position: absolute;
@@ -48,14 +50,21 @@ body {
 }
 
 @keyframes fade-track-out {
-  to { opacity: 0; }
+  to {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .track-outgoing { animation-duration: 1ms; }
+  .track-outgoing {
+    animation-duration: 1ms;
+  }
 }
 
-.details { flex: 1; min-width: 0; }
+.details {
+  flex: 1;
+  min-width: 0;
+}
 
 .track-waveform-image,
 .track-visualization {
@@ -65,7 +74,9 @@ body {
   margin-top: 8px;
 }
 
-.track-waveform-image { object-fit: fill; }
+.track-waveform-image {
+  object-fit: fill;
+}
 
 .track-artwork {
   width: min(var(--artwork-size), 30%);
@@ -95,7 +106,11 @@ h1 {
   margin: 6px 0 0;
 }
 
-.requester-row:not(:has(.requester-avatar:not([hidden]), .requester-name bdi:not([hidden]))) { display: none; }
+.requester-row:not(
+  :has(.requester-avatar:not([hidden]), .requester-name bdi:not([hidden]))
+) {
+  display: none;
+}
 
 .requester-name {
   display: inline-flex;
@@ -130,9 +145,13 @@ h1 {
   white-space: nowrap;
 }
 
-bdi { color: var(--accent); font-weight: 600; }
+bdi {
+  color: var(--accent);
+  font-weight: 600;
+}
 
-.timing, .meter {
+.timing,
+.meter {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -142,7 +161,8 @@ bdi { color: var(--accent); font-weight: 600; }
   white-space: nowrap;
 }
 
-progress, meter {
+progress,
+meter {
   appearance: none;
   min-width: 16px;
   height: 6px;
@@ -184,13 +204,15 @@ progress, meter {
   pointer-events: none;
 }
 
-progress::-webkit-progress-bar, meter::-webkit-meter-bar {
+progress::-webkit-progress-bar,
+meter::-webkit-meter-bar {
   border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--text) 18%, transparent);
 }
 
-progress::-webkit-progress-value, meter::-webkit-meter-optimum-value {
+progress::-webkit-progress-value,
+meter::-webkit-meter-optimum-value {
   border-radius: 999px;
   background: var(--accent);
 }

@@ -1,0 +1,51 @@
+.queue-card {
+  display: block;
+}
+.queue-card.fade-in {
+  animation: queue-in var(--transition-duration) ease-out;
+}
+@keyframes queue-in {
+  from {
+    opacity: 0;
+  }
+}
+#songs {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#queue-heading[hidden] + #songs {
+  margin-top: 0;
+}
+.truncate-titles .queue-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#songs li {
+  padding-block: 0.45em;
+}
+#songs li + li {
+  border-top: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+.queue-position {
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.queue-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.queue-title {
+  font-size: min(calc(var(--title-size) * 0.75), 8vw);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-card.fade-in {
+    animation: none;
+  }
+}

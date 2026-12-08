@@ -1,2 +1,2 @@
-import 'youtube-video-element';
-import './player.js';
+import "youtube-video-element";
+import "./player.js";

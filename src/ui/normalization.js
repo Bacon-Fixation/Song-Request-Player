@@ -1,4 +1,4 @@
-'use strict';
+"use strict";
 
 function createVolumeNormalizer(audio, context, volume) {
   const gain = context.createGain();
@@ -14,6 +14,9 @@ function createVolumeNormalizer(audio, context, volume) {
   const frequencies = new Uint8Array(output.frequencyBinCount);
   let timer;
   let power;
+  let targetDb = -20;
+  let maxBoostDb = 9;
+  let maxCutDb = 18;
 
   master.gain.value = volume;
   limiter.threshold.value = -3;
@@ -21,7 +24,12 @@ function createVolumeNormalizer(audio, context, volume) {
   limiter.ratio.value = 20;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
-  gain.connect(limiter).connect(master).connect(mix).connect(output).connect(context.destination);
+  gain
+    .connect(limiter)
+    .connect(master)
+    .connect(mix)
+    .connect(output)
+    .connect(context.destination);
   for (const [index, meter] of meters.entries()) {
     meter.fftSize = samples.length;
     splitter.connect(meter, index);
@@ -41,10 +49,20 @@ function createVolumeNormalizer(audio, context, volume) {
     }
     // Ignore silence and very quiet passages so they cannot drive the gain up.
     if (loudest < 10 ** (-45 / 10)) return;
-    power = power === undefined ? loudest : power + (loudest - power) * (loudest > power ? 0.45 : 0.12);
-    const changeDb = Math.max(-18, Math.min(9, -20 - 10 * Math.log10(power)));
+    power =
+      power === undefined
+        ? loudest
+        : power + (loudest - power) * (loudest > power ? 0.45 : 0.12);
+    const changeDb = Math.max(
+      -maxCutDb,
+      Math.min(maxBoostDb, targetDb - 10 * Math.log10(power)),
+    );
     const target = 10 ** (changeDb / 20);
-    gain.gain.setTargetAtTime(target, context.currentTime, target < gain.gain.value ? 0.1 : 0.35);
+    gain.gain.setTargetAtTime(
+      target,
+      context.currentTime,
+      target < gain.gain.value ? 0.1 : 0.35,
+    );
   }
 
   function stop() {
@@ -56,27 +74,42 @@ function createVolumeNormalizer(audio, context, volume) {
 
   function visualize(mode) {
     const ready = !audio.paused && !audio.seeking && audio.readyState >= 2;
-    if (mode === 'waveform') {
+    if (mode === "waveform") {
       if (ready) output.getFloatTimeDomainData(outputSamples);
       else outputSamples.fill(0);
       let start = 0;
-      while (start < 512 && !(outputSamples[start] <= 0 && outputSamples[start + 1] > 0)) start++;
+      while (
+        start < 512 &&
+        !(outputSamples[start] <= 0 && outputSamples[start + 1] > 0)
+      )
+        start++;
       const values = Array.from({ length: 64 }, (_, index) =>
-        Math.round(128 + Math.max(-1, Math.min(1, outputSamples[start + index * 12])) * 127));
+        Math.round(
+          128 +
+            Math.max(-1, Math.min(1, outputSamples[start + index * 12])) * 127,
+        ),
+      );
       return { mode, values };
     }
-    if (mode === 'spectrum') {
+    if (mode === "spectrum") {
       if (ready) output.getByteFrequencyData(frequencies);
       else frequencies.fill(0);
       const binWidth = context.sampleRate / output.fftSize;
       const maxHz = Math.min(12000, context.sampleRate / 2);
-      const binAt = index => Math.min(frequencies.length - 1, Math.max(1,
-        Math.floor(45 * (maxHz / 45) ** (index / 28) / binWidth)));
+      const binAt = (index) =>
+        Math.min(
+          frequencies.length - 1,
+          Math.max(
+            1,
+            Math.floor((45 * (maxHz / 45) ** (index / 28)) / binWidth),
+          ),
+        );
       const values = Array.from({ length: 28 }, (_, index) => {
         const first = binAt(index);
         const end = Math.max(first + 1, binAt(index + 1));
         let peak = 0;
-        for (let bin = first; bin < end; bin++) peak = Math.max(peak, frequencies[bin]);
+        for (let bin = first; bin < end; bin++)
+          peak = Math.max(peak, frequencies[bin]);
         return peak;
       });
       return { mode, values };
@@ -84,7 +117,9 @@ function createVolumeNormalizer(audio, context, volume) {
   }
 
   return {
-    resume() { return context.resume(); },
+    resume() {
+      return context.resume();
+    },
     visualize,
     fade(value, seconds = 0) {
       const at = context.currentTime;
@@ -97,7 +132,9 @@ function createVolumeNormalizer(audio, context, volume) {
         parameter.setValueAtTime(value, at);
       }
     },
-    volume(value) { master.gain.setTargetAtTime(value, context.currentTime, 0.015); },
+    volume(value) {
+      master.gain.setTargetAtTime(value, context.currentTime, 0.015);
+    },
     level() {
       if (audio.paused || audio.seeking || audio.readyState < 2) return 0;
       output.getFloatTimeDomainData(outputSamples);
@@ -106,6 +143,14 @@ function createVolumeNormalizer(audio, context, volume) {
       const decibels = 10 * Math.log10(power / outputSamples.length);
       return Math.max(0, Math.min(1, (decibels + 60) / 60));
     },
+    configure(target, boost, cut, attack = 3, release = 150, knee = 0) {
+      limiter.attack.value = attack / 1000;
+      limiter.release.value = release / 1000;
+      limiter.knee.value = knee;
+      targetDb = target;
+      maxBoostDb = boost;
+      maxCutDb = cut;
+    },
     start(enabled) {
       stop();
       // Bypass the compressor as well when normalization is disabled.
@@ -113,6 +158,6 @@ function createVolumeNormalizer(audio, context, volume) {
       gain.connect(enabled ? limiter : master);
       if (enabled) timer = setInterval(measure, 200);
     },
-    stop
+    stop,
   };
 }

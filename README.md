@@ -1,6 +1,6 @@
 # Song Request Player
 
-A Windows-first Electron desktop app with one shared request queue for Twitch, Discord, and YouTube Live Chat. The app plays supported YouTube and SoundCloud embeds and local audio. OBS can capture the app's audio as a separate source.
+A Windows-first Electron desktop app with one shared request queue for Twitch, Discord, and YouTube Live Chat. The app plays supported YouTube and SoundCloud embeds, public Audius tracks, and local audio. OBS can capture the app's audio as a separate source.
 
 ## Install on Windows
 
@@ -25,7 +25,7 @@ The bundled binaries come from the [yt-dlp release](https://github.com/yt-dlp/yt
 
 ### Build on GitHub Releases
 
-Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.44` for version `0.1.44`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.44-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
+Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.49` for version `0.1.49`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.49-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
 
 The workflow starts when a stable release or prerelease is published. The built-in GitHub Actions token uploads the installer, so no personal access token is needed. GitHub repositories with immutable releases require assets to be attached to the draft before publishing, which prevents this workflow from attaching the installer after publication.
 
@@ -133,12 +133,14 @@ Turn on **YouTube Music Only** under **Settings → Playback → YouTube**, then
 
 ## Supported requests
 
-Choose **Request Service** in the desktop app, use Discord’s optional `service` choice, or add a Twitch prefix such as `!sr spotify: Daft Punk One More Time`, `!sr youtube: Daft Punk One More Time`, or `!sr soundcloud: https://soundcloud.com/artist/track`. Automatic mode detects a link’s provider and searches YouTube for plain titles. SoundCloud accepts full track links. Spotify title search requires a connected Spotify account.
+Choose **Request Service** in the desktop app, use Discord’s optional `service` choice, or add a Twitch prefix such as `!sr spotify: Daft Punk One More Time`, `!sr youtube: Daft Punk One More Time`, or `!sr soundcloud: https://soundcloud.com/artist/track`. Automatic mode detects a link’s provider and searches YouTube for plain titles. SoundCloud accepts full track links. Spotify title search requires a connected Spotify account. Under **Settings → Requests → Request Services**, set each provider to On or Off and save. This applies immediately to new desktop and chat requests, including Twitch Channel Points. Turning off YouTube stops direct YouTube requests and automatic title searches. Apple Music and Spotify can still use YouTube for playback matching when enabled. In Twitch, use `!sr help` or `!songqueue services` to see enabled services and request syntax. Use `audius:` or `apple-music:` before a song title or link in chat. Twitch Channel Point requests and YouTube Live Chat accept the same prefixes.
 
 | Source | Accepted input | What plays |
 | --- | --- | --- |
 | YouTube | Individual video URL, including YouTube Music watch links and `youtu.be` links | Use the embedded player or select **yt-dlp Audio** in Settings. |
 | SoundCloud | Full public `soundcloud.com/artist/track` URL | The [SoundCloud widget](https://developers.soundcloud.com/docs/api/html5-widget). Expand SoundCloud share redirects in your browser and use the resulting full track URL. |
+| Audius | Public `audius.co/artist/track` link, or title and artist | Streams the public track in the player. Account-gated tracks are skipped in search. |
+| Apple Music | Individual song link, album link with a selected song, or title and artist | Searches the US catalog by title and uses the link’s storefront for pasted links. Automatically queues a close YouTube match and keeps the original Apple Music link. If no suitable match is available, the request is declined before it enters the queue. |
 | Spotify | Individual `open.spotify.com/track/...` link, or title and artist with Spotify connected | Open in Spotify or create a Spotify playlist. For in-app playback, choose an authorized YouTube link, SoundCloud link, or local audio file. Spotify [restricts broadcasting through its platform](https://developer.spotify.com/policy). |
 | Local file | Host picks an audio file from the desktop | Chromium's audio player. WAV or MP3 is a simple option for testing. |
 
@@ -150,7 +152,9 @@ To select a result automatically, open **Settings → Playback → Spotify**, se
 
 ## Audio transitions
 
-Set **Crossfade Duration** under **Settings → Playback → Audio Transitions**. A duration of 0 turns it off. Local files and YouTube in yt-dlp Audio mode can overlap as the next track starts. YouTube and SoundCloud embeds switch without an audio crossfade. If the next file takes longer to load than the outgoing audio lasts, the player starts it when it is ready.
+Unmatched Apple Music entries saved by an earlier version are checked when playback reaches them. If a match is unavailable or YouTube cannot play the selected version, the player skips the entry and continues.
+
+Set **Crossfade Duration** under **Settings → Playback → Audio Transitions**. A duration of 0 turns it off. Local files and YouTube in yt-dlp Audio mode can overlap as the next track starts. YouTube and SoundCloud embeds and Audius streams switch without an audio crossfade. If the next file takes longer to load than the outgoing audio lasts, the player starts it when it is ready.
 
 ## Create a Spotify playlist
 
@@ -176,7 +180,7 @@ This mode plays recorded audio up to one hour and 32 MB per track. If a download
 
 **Normalize Volume** under the Player's volume slider is on by default and remembers your choice. It adjusts loudness during playback for local files and YouTube in **yt-dlp Audio** mode. It takes a short time to measure each track, ignores silence, and limits loud peaks. The volume slider still sets the final output level.
 
-YouTube and SoundCloud embeds play in their own frames, and Spotify playlists play in Spotify. Those sources don't pass through this control.
+YouTube and SoundCloud embeds, Audius streams, and Spotify playlists use separate players. Normalization applies to local audio and yt-dlp Audio.
 
 ## Capture in OBS
 
@@ -186,7 +190,7 @@ In **Settings → OBS Overlay**, adjust the card's colors, opacity, width, paddi
 
 Requester avatars appear when available from Twitch, Discord, or YouTube. Twitch looks up the profile using the configured bot token. If an avatar is unavailable, the overlay can still show the display name.
 
-Artwork uses YouTube thumbnails and SoundCloud cover images when available. Playback timing is available for local audio, yt-dlp Audio, and supported YouTube and SoundCloud embeds. The live VU meter, Spectrum, and Waveform use the player's audio signal after volume adjustment for local files and yt-dlp Audio. SoundCloud's widget exposes playback position and artwork. When the widget supplies a published waveform, the **Waveform** option can show the track shape. Live VU and Spectrum require audio samples the widget does not expose. Increase the Browser Source height to 240 when using audio visualization if the card is clipped.
+Artwork uses YouTube thumbnails and SoundCloud cover images when available. Playback timing is available for local audio, yt-dlp Audio, public Audius tracks, and supported YouTube and SoundCloud embeds. The live VU meter, Spectrum, and Waveform use the player's audio signal after volume adjustment for local files and yt-dlp Audio. SoundCloud's widget exposes playback position and artwork. When the widget supplies a published waveform, the **Waveform** option can show the track shape. Live VU and Spectrum require audio samples the widget does not expose. Increase the Browser Source height to 240 when using audio visualization if the card is clipped.
 
 1. Launch the player and start an audio file or supported embed. In OBS Studio 28 or newer on Windows 11, add **Application Audio Capture (BETA)** and select the **Song Request Player** window. The entry may appear as `electron.exe` when launched from source.
 2. Play a test track and check the new source's Audio Mixer meter. Record a short local clip and play it back. If Desktop Audio is capturing the same sound, remove that duplicate from the intended stream mix.
