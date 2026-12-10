@@ -18,6 +18,7 @@ const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css",
   ".js": "text/javascript",
+  ".png": "image/png",
 };
 
 async function sendAudio(request, response, file) {

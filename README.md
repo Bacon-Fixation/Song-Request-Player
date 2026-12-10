@@ -4,38 +4,24 @@ A Windows-first Electron desktop app with one shared request queue for Twitch, D
 
 ## Install on Windows
 
-Run the Windows x64 setup executable. It includes Electron, yt-dlp, and the JavaScript runtime used by yt-dlp. Open **Settings → Playback → YouTube → Playback Method**, select **yt-dlp Audio**, save, and restart.
+Download the Windows x64 setup executable from the app`s release assets, run it, and open **Song Request Player** from the Start menu. You can play a song from the desktop before connecting any chat accounts.
 
-## Run from source on Windows
+### Recommended YouTube playback
 
-Install Node.js 24 LTS or newer and extract the source ZIP. Run these commands in PowerShell from the folder containing `package.json`.
+Open **Settings → Playback → YouTube → Playback Method**, choose **yt-dlp Audio**, select **Save Settings**, and restart the app. The Windows installer includes yt-dlp and its runtime. This mode can prepare the next YouTube track while the current one plays and supports volume normalization and crossfade. A YouTube API key is optional for basic playback.
 
-```powershell
-npm install
-npm start
-```
+## Play your first song
 
-The first install downloads Electron, the Discord client, and the YouTube player component. `npm run build` bundles the player component locally. `npm start` builds it and launches Electron. Both commands work before you configure any credentials. You can use **Add Request** and **Add Audio File** with both bots disabled. Start playback from the desktop before testing OBS. Closing the window stops playback and disconnects both bots.
-
-## Build the Windows installer
-
-On Windows, run `npm install`, then `npm run dist:win`. The build downloads pinned, SHA-256-verified Windows x64 copies of yt-dlp and Node.js, includes their license notices, and writes the NSIS setup executable to `release/`. Credentials are configured after installation.
-
-The bundled binaries come from the [yt-dlp release](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26) and the [Node.js release](https://nodejs.org/en/blog/release/v24.22.3). The versions and checksums are in `src/windows-youtube-tools.cjs`. A new installer updates these copies.
-
-### Build on GitHub Releases
-
-Commit the workflow at `.github/workflows/windows-release.yml` before creating the release tag. Publish a GitHub release with a tag that matches `package.json`, such as `v0.1.49` for version `0.1.49`. The workflow uses the tagged commit to install dependencies, run tests, and build the Windows x64 NSIS installer. Look for `Song-Request-Player-0.1.49-Windows-x64-Setup.exe` under the release's **Assets** after the run succeeds.
-
-The workflow starts when a stable release or prerelease is published. The built-in GitHub Actions token uploads the installer, so no personal access token is needed. GitHub repositories with immutable releases require assets to be attached to the draft before publishing, which prevents this workflow from attaching the installer after publication.
+1. Open the **Player** tab.
+2. Select **Add Request** and enter a song title and artist or paste a track URL. To play a local file, select **Add Audio File**.
+3. Select **Start Playback**. Use **Move Up** and **Remove** to manage waiting tracks, or **Skip** to advance.
+4. To take chat requests, connect a platform below and turn on **Accept Chat Requests** in the Player tab.
 
 ## Settings and backups
 
 Open **Help → Setup Wizard** for step-by-step credential instructions for Spotify, Discord, and Twitch. Saving Twitch or Discord settings applies them immediately. Check each service under **Help → Finish** and use its retry button if the connection fails. Restart after changing the Spotify Client ID, then connect Spotify there or from the Player tab. Help also covers the optional YouTube API key, song request commands, playlists, and OBS audio capture.
 
 Open **Settings** to edit service settings and request limits. Select **Save Settings** and restart when prompted. A blank credential field keeps the saved value. Use its **Clear Saved** checkbox to remove it. Electron encrypts saved credentials using the operating system's credential protection on Windows.
-
-On the first launch with this version, the app copies supported settings from an existing project `.env` and environment variables into its settings file. Keep any old `.env` private. To migrate manually from another folder, select **Import Settings** and choose the legacy `.env` file.
 
 **Export Saved Settings** creates a portable JSON backup. By default it omits credentials, and importing that backup keeps any credentials already saved on the destination. Select **Include Credentials in Plain Text** if you want a full backup. Anyone who can read that file can use its credentials. **Import Settings** validates the file before saving its values. Queue entries and volume are stored separately.
 
@@ -53,11 +39,15 @@ Under **Requests**, enable **Start on First Chat Request** to start playback whe
 
 ## Connect Twitch
 
-1. Use a Twitch user access token issued for the account you will use as the bot. It needs the `user:read:chat` and `user:write:chat` scopes. One way to get it is to [configure the Twitch CLI](https://dev.twitch.tv/docs/cli/configure-command/) and run `twitch token -u -s 'user:read:chat user:write:chat'` while signed into that account. Copy its **User Access Token**.
-2. Open **Settings → Connections → Twitch**. Enter the Twitch User Access Token and stream channel login. The authenticated account sends chat replies. Edit the **Request Command** under **Chat Commands** if needed.
-3. Save to connect. In the connected channel, submit `!sr https://youtu.be/VIDEO_ID` with a real video ID, or `!sr Daft Punk One More Time` to search by title. Use `!songqueue` to see what's current and what's next.
+1. Open [TwitchTokenGenerator](https://twitchtokengenerator.com/), a third-party tool, and choose **Custom Scope Token**.
+2. Select `user:read:chat` and `user:write:chat`. If you plan to accept Channel Point requests, add the permissions listed in the [Channel Point setup](#accept-twitch-channel-point-requests) before generating the token.
+3. Select **Generate Token**. On the Twitch authorization page, confirm you`re signed into the account that should send chat replies, then select **Authorize**. For Channel Point requests, sign in as the broadcaster.
+4. Back on the generator, copy the **Access Token**. In Song Request Player, open **Settings → Connections → Twitch**, paste it into **Twitch User Access Token**, and enter the stream channel`s Twitch username. Keep the token private.
+5. Select **Save Settings** and check the connection under **Help → Finish**. In the connected channel, try `!sr Daft Punk One More Time` for chat requests or `!songqueue` for a queue summary. Change the request command under **Settings → Chat Commands**.
 
-Twitch chat and Channel Points notifications use [EventSub over WebSocket](https://dev.twitch.tv/docs/chat/send-receive-messages/). The app sends replies through the Twitch Send Chat Message API. Replace any saved IRC-only token with one that has the new scopes, then save to reconnect. Twitch may show app replies across channels participating in Shared Chat. Moderation commands and role-based limits only honor roles in the configured channel.
+If the access token expires or is revoked, generate a fresh one with the same permissions and save it in Twitch settings.
+
+Twitch chat and Channel Points notifications use [EventSub over WebSocket](https://dev.twitch.tv/docs/chat/send-receive-messages/). The app sends replies through the Twitch Send Chat Message API. Twitch may show app replies across channels participating in Shared Chat. Moderation commands and role-based limits only honor roles in the configured channel.
 
 ### Twitch track limits
 
@@ -68,25 +58,35 @@ For Channel Point requests, add `moderation:read` or `channel:read:vips` to the 
 ## Accept Twitch Channel Point requests
 
 1. Create and enable a custom Channel Points reward in Twitch that requires viewers to enter text. Ask for a song title and artist or a track URL.
-2. Authorize as the broadcaster and get one Twitch User Access Token with all three scopes: `twitch token -u -s 'user:read:chat user:write:chat channel:read:redemptions'`. Add `moderation:read` and/or `channel:read:vips` to that same token to verify the corresponding role limits on redemptions.
-3. Save that token and the channel login under **Settings → Connections → Twitch**. The player uses the token’s account for chat replies. If you previously used separate bot and reward tokens, replace them with this combined token. On upgrade, a saved reward token takes priority when Reward Requests is enabled.
+2. Follow the browser steps under [Connect Twitch](#connect-twitch). While signed in as the broadcaster, generate one access token with `user:read:chat`, `user:write:chat`, and `channel:read:redemptions`. For role-based limits on reward requests, also select `moderation:read` for moderators or `channel:read:vips` for VIPs.
+3. Save that token and the channel login under **Settings → Connections → Twitch**. The player uses the token`s account for chat replies.
 4. Under **Settings → Twitch Rewards**, select **Load Rewards**, add the rewards you want, turn **Reward Requests** on, and save. Look for **Listening for redemptions**.
 
 While Reward Requests is on, the Twitch song-request chat command is ignored. Twitch queue commands remain available. Reward requests use the same queue, requester limits, cooldowns, and content filters as chat requests. Manage fulfillment and refunds in Twitch. If Twitch declines a reply, check the connection status under **Settings → Twitch Rewards** for details.
 
 ## Connect Discord
 
-1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). For the bot's install link, use a **Guild Install** with the `bot` and `applications.commands` scopes. Install it in your server. The app uses gateway slash-command interactions and only the non-privileged Guilds intent.
-2. Open **Settings → Connections → Discord**. Enter the bot token and your server's **Guild ID**. To accept requests in one text channel, also enter its **Channel ID**. Discord's Developer Mode exposes **Copy Server ID** and **Copy Channel ID**.
-3. Save to connect and register the guild commands. Use `/songrequest query:<song title or track URL>` or `/songqueue`. Replies are visible to the command author. Discord audio plays on the streaming PC through Electron.
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), select **New Application**, and name it. Open its **Bot** page, select **Reset Token** for the new bot, and copy the token. Keep the token private.
+2. On the app`s **Installation** page, enable **Guild Install** and set the install scopes to `bot` and `applications.commands`. Open the install link, choose your server, and authorize the installation. [Discord setup guide](https://docs.discord.com/developers/quick-start/getting-started)
+3. Open **Settings → Connections → Discord**. Enter the bot token and your server's **Guild ID**. To accept requests in one text channel, also enter its **Channel ID**. In Discord, enable **User Settings → Advanced → Developer Mode**, then right-click the server icon or channel to copy its ID.
+4. Save to connect and register the guild commands. Use `/songrequest query:<song title or track URL>` or `/songqueue`. Replies are visible to the command author. Discord audio plays on the streaming PC through Electron.
 
 Change **Request Slash Command** in Discord settings or the Setup Wizard to use a name such as `/sr`. Clear the field and save to restore `/songrequest`.
 
-Queue state and local file paths are stored on the PC in the Electron user-data folder, usually `%APPDATA%\Song Request Player\queue.json`. Queue entries and volume survive a restart. The player waits for **Start Playback** when reopened. On Windows the app disables HTTP and GPU shader disk caching to avoid cache folder errors. It normally uses the original Electron credential profile. If credentials were saved under v0.1.10’s local profile, the app can restart once to recover them from that profile.
+Queue entries and volume survive a restart. Select **Start Playback** when you reopen the app.
+
+## Get a YouTube Data API key
+
+Use a key for YouTube Live Chat requests, official YouTube search, or Music Only filtering.
+
+1. Create or select a project in the [Google Cloud Console](https://console.cloud.google.com/).
+2. Open **APIs & Services → Library**, find **YouTube Data API v3**, and select **Enable**.
+3. Open **APIs & Services → Credentials → Create credentials → API key**. Edit the key, choose **Restrict key** under **API restrictions**, select **YouTube Data API v3**, and save.
+4. Copy the key into **Settings → Playback → YouTube**, save, and restart. [Google`s YouTube API setup guide](https://developers.google.com/youtube/data/guides/authentication)
 
 ## Connect YouTube Live Chat
 
-1. Enable the YouTube Data API v3 in your Google Cloud project and save its API key in **Settings → Playback → YouTube**.
+1. Save a YouTube Data API key using the steps above.
 2. Under **Connections → YouTube Live Chat**, paste the specific broadcast's watch URL or video ID into **Livestream URL**, then save. Use a stream whose live chat is accessible with your API key. Update the URL when you start a new broadcast with a different video ID.
 3. Once YouTube Chat shows **Connected**, viewers can type `!sr Daft Punk One More Time` or `!sr https://youtu.be/VIDEO_ID`. The command is editable in Settings, and accepted requests join the same queue as Twitch and Discord requests.
 
@@ -104,18 +104,18 @@ Set the queue command for each platform in **Settings → Chat Commands**. For e
 
 With the default names, use `!songqueue <action> [position]` on Twitch or `/songqueue action:<action> position:<number>` on Discord. Leave the action blank for the queue summary. Discord shows an action menu and keeps replies private.
 
-| Action | What it does |
-| --- | --- |
-| `help` | Show the available actions |
-| `now` | Show the active request |
-| `list` | Show up to three waiting tracks and their positions. Add a position to start there |
-| `mine` | Show your active request and your waiting queue positions |
-| `remove` | Withdraw your latest waiting request, or one at the specified position |
-| `recent` | Show the last three tracks the queue advanced past, including skips |
-| `status` | Check whether chat requests are open |
-| `open` / `close` | Allow or pause incoming chat requests |
-| `skip` | Advance past the active request |
-| `bump` | Move the specified waiting position to the front |
+| Action           | What it does                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `help`           | Show the available actions                                                         |
+| `now`            | Show the active request                                                            |
+| `list`           | Show up to three waiting tracks and their positions. Add a position to start there |
+| `mine`           | Show your active request and your waiting queue positions                          |
+| `remove`         | Withdraw your latest waiting request, or one at the specified position             |
+| `recent`         | Show the last three tracks the queue advanced past, including skips                |
+| `status`         | Check whether chat requests are open                                               |
+| `open` / `close` | Allow or pause incoming chat requests                                              |
+| `skip`           | Advance past the active request                                                    |
+| `bump`           | Move the specified waiting position to the front                                   |
 
 With the default permissions, Twitch broadcasters and moderators, Discord server owners and members with **Manage Messages**, and YouTube chat owners and moderators can skip the active track. Use `!songqueue skip` on Twitch, `/songqueue action:skip` on Discord, or `!songqueue skip` on YouTube. Twitch and YouTube also accept `!skip` when that name is free. If your YouTube request command is `!songqueue`, use `^songqueue skip`. YouTube applies skips without posting a reply. Change or disable the shortcut under **Twitch & YouTube Queue Shortcuts**.
 
@@ -123,26 +123,26 @@ The Player tab has an **Accept Chat Requests** toggle. Closing requests keeps th
 
 ## YouTube title requests and alternatives
 
-Search uses `youtube-sr` when no YouTube API key is saved. If it fails or returns no usable videos, the app tries YouTube.js. Enter the song title and artist in Twitch, Discord, or the desktop. The app queues the first eligible YouTube video and returns its title in chat. Paste a track URL to request a specific recording.
+Enter a song title and artist to search YouTube, or paste a track URL to request a specific recording.
 
-When the player reports an embedding restriction, it looks up the video's title and offers up to five alternatives. If the title lookup fails, enter the title and artist manually. The request stays at the front until you choose **Use Version**, supply another link or local file, or skip. When a Spotify track is current, leave the search box blank and select **Find on YouTube** to search by song title and artist when available. The player checks Spotify’s public embed for an artist when signed-in metadata is unavailable. If Spotify only returns a title, add the artist to the search box. Select **Use Version** to play the result and retain the original Spotify link for playlist exports. In keyless mode, the embedded player checks playback availability when it loads a video.
+When the player reports an embedding restriction, it looks up the video's title and offers up to five alternatives. If the title lookup fails, enter the title and artist manually. The request stays at the front until you choose **Use Version**, supply another link or local file, or skip. When a Spotify track is current, leave the search box blank and select **Find on YouTube** to search by song title and artist when available. The player checks Spotify`s public embed for an artist when signed-in metadata is unavailable. If Spotify only returns a title, add the artist to the search box. Select **Use Version** to play the result and retain the original Spotify link for playlist exports. In keyless mode, the embedded player checks playback availability when it loads a video.
 
-To use official search and check embedding and region restrictions before playback, [create a YouTube Data API v3 key](https://developers.google.com/youtube/data/v3/getting-started) and restrict it to that API. Open **Settings → Playback → YouTube** and enter the key and the two-letter **Region Code** (defaults to `US`), then save and restart. Official search uses your [Data API search quota](https://developers.google.com/youtube/data/v3/docs/search/list). With Music Only off, if the official API fails, the app tries keyless search and the embed checks playback availability when the video loads. Recent successful searches are cached briefly. If all search providers fail with Music Only off, you can still submit a direct link.
+To use official search and check embedding and region restrictions before playback, follow the [YouTube API key setup](#get-a-youtube-data-api-key) above. Open **Settings → Playback → YouTube** and enter the key and the two-letter **Region Code** (defaults to `US`), then save and restart. Official search uses your [Data API search quota](https://developers.google.com/youtube/data/v3/docs/search/list). With Music Only off, if the official API fails, the app tries keyless search and the embed checks playback availability when the video loads. Recent successful searches are cached briefly. If all search providers fail with Music Only off, you can still submit a direct link.
 
 Turn on **YouTube Music Only** under **Settings → Playback → YouTube**, then save and restart. With a YouTube Data API key, the app checks the category for new links, searches, replacements, and imported YouTube tracks. It rejects tracks outside YouTube's Music category and tracks whose category cannot be verified. Existing queue entries remain available.
 
 ## Supported requests
 
-Choose **Request Service** in the desktop app, use Discord’s optional `service` choice, or add a Twitch prefix such as `!sr spotify: Daft Punk One More Time`, `!sr youtube: Daft Punk One More Time`, or `!sr soundcloud: https://soundcloud.com/artist/track`. Automatic mode detects a link’s provider and searches YouTube for plain titles. SoundCloud accepts full track links. Spotify title search requires a connected Spotify account. Under **Settings → Requests → Request Services**, set each provider to On or Off and save. This applies immediately to new desktop and chat requests, including Twitch Channel Points. Turning off YouTube stops direct YouTube requests and automatic title searches. Apple Music and Spotify can still use YouTube for playback matching when enabled. In Twitch, use `!sr help` or `!songqueue services` to see enabled services and request syntax. Use `audius:` or `apple-music:` before a song title or link in chat. Twitch Channel Point requests and YouTube Live Chat accept the same prefixes.
+Choose **Request Service** in the desktop app, use Discord`s optional `service` choice, or add a Twitch prefix such as `!sr spotify: Daft Punk One More Time`, `!sr youtube: Daft Punk One More Time`, or `!sr soundcloud: https://soundcloud.com/artist/track`. Automatic mode detects a link`s provider and searches YouTube for plain titles. SoundCloud accepts full track links. Spotify title search requires a connected Spotify account. Under **Settings → Requests → Request Services**, set each provider to On or Off and save. This applies immediately to new desktop and chat requests, including Twitch Channel Points. Turning off YouTube stops direct YouTube requests and automatic title searches. Apple Music and Spotify can still use YouTube for playback matching when enabled. In Twitch, use `!sr help` or `!songqueue services` to see enabled services and request syntax. Use `audius:` or `apple-music:` before a song title or link in chat. Twitch Channel Point requests and YouTube Live Chat accept the same prefixes.
 
-| Source | Accepted input | What plays |
-| --- | --- | --- |
-| YouTube | Individual video URL, including YouTube Music watch links and `youtu.be` links | Use the embedded player or select **yt-dlp Audio** in Settings. |
-| SoundCloud | Full public `soundcloud.com/artist/track` URL | The [SoundCloud widget](https://developers.soundcloud.com/docs/api/html5-widget). Expand SoundCloud share redirects in your browser and use the resulting full track URL. |
-| Audius | Public `audius.co/artist/track` link, or title and artist | Streams the public track in the player. Account-gated tracks are skipped in search. |
-| Apple Music | Individual song link, album link with a selected song, or title and artist | Searches the US catalog by title and uses the link’s storefront for pasted links. Automatically queues a close YouTube match and keeps the original Apple Music link. If no suitable match is available, the request is declined before it enters the queue. |
-| Spotify | Individual `open.spotify.com/track/...` link, or title and artist with Spotify connected | Open in Spotify or create a Spotify playlist. For in-app playback, choose an authorized YouTube link, SoundCloud link, or local audio file. Spotify [restricts broadcasting through its platform](https://developer.spotify.com/policy). |
-| Local file | Host picks an audio file from the desktop | Chromium's audio player. WAV or MP3 is a simple option for testing. |
+| Source      | Accepted input                                                                           | What plays                                                                                                                                                                                                                                                   |
+| ----------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| YouTube     | Individual video URL, including YouTube Music watch links and `youtu.be` links           | Use the embedded player or select **yt-dlp Audio** in Settings.                                                                                                                                                                                              |
+| SoundCloud  | Full public `soundcloud.com/artist/track` URL                                            | The [SoundCloud widget](https://developers.soundcloud.com/docs/api/html5-widget). Expand SoundCloud share redirects in your browser and use the resulting full track URL.                                                                                    |
+| Audius      | Public `audius.co/artist/track` link, or title and artist                                | Streams the public track in the player. Account-gated tracks are skipped in search.                                                                                                                                                                          |
+| Apple Music | Individual song link, album link with a selected song, or title and artist               | Searches the US catalog by title and uses the link`s storefront for pasted links. Automatically queues a close YouTube match and keeps the original Apple Music link. If no suitable match is available, the request is declined before it enters the queue. |
+| Spotify     | Individual `open.spotify.com/track/...` link, or title and artist with Spotify connected | Spotify tracks and exported playlists play in the Spotify app. For in-app playback, choose an authorized YouTube link, SoundCloud link, or local audio file. Spotify [restricts broadcasting through its platform](https://developer.spotify.com/policy).                     |
+| Local file  | Host picks an audio file from the desktop                                                | Chromium's audio player. WAV or MP3 is a simple option for testing.                                                                                                                                                                                          |                                                                                                                                                                                       |
 
 If a provider blocks autoplay, use its visible play button. Use **Retry Playback** after an error or **Skip** to advance the queue. **Move Up** and **Remove** apply to waiting requests. The same link cannot be queued twice. Set queue size, per-viewer count, and cooldown in **Settings → Request Limits**.
 
@@ -152,25 +152,29 @@ To select a result automatically, open **Settings → Playback → Spotify**, se
 
 ## Audio transitions
 
-Unmatched Apple Music entries saved by an earlier version are checked when playback reaches them. If a match is unavailable or YouTube cannot play the selected version, the player skips the entry and continues.
-
 Set **Crossfade Duration** under **Settings → Playback → Audio Transitions**. A duration of 0 turns it off. Local files and YouTube in yt-dlp Audio mode can overlap as the next track starts. YouTube and SoundCloud embeds and Audius streams switch without an audio crossfade. If the next file takes longer to load than the outgoing audio lasts, the player starts it when it is ready.
+
+## Spotify playback and Premium
+
+Spotify`s Web API lets Song Request Player look up tracks and create playlists. It provides metadata and playlist controls while full-track audio plays in the **Spotify app**. Open the track or exported playlist in Spotify and start playback there. Spotify controls playback order and shuffle.
+
+If you use Spotify Free, you can still submit a public Spotify track link and use **Find on YouTube** to play a matching version in Song Request Player. Public track details may be incomplete, so enter the artist and title manually if needed. Playback in Spotify itself follows your account`s limits.
+
+If you create your own Spotify developer app for this setup, its owner needs active **Spotify Premium** for the Web API connection. Without that connection, use public links and YouTube matching in place of authenticated Spotify search, track details, and playlist export. [Spotify Web API setup](https://developer.spotify.com/personal/documentation/web-api/tutorials/getting-started)
 
 ## Create a Spotify playlist
 
-1. Create an app with Web API access in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Add `http://127.0.0.1:43827/spotify/callback` to **Redirect URIs** and save. For an app in Spotify Development Mode, the owner needs active Premium and other signing-in accounts must be allowed in the dashboard.
-2. Enter its **Client ID** in Song Request Player’s Spotify settings, save, then restart. Choose **Connect Spotify** in the Player tab and authorize in your browser. The connection lasts until you disconnect or close the player. A Client Secret is unnecessary.
+1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), select **Create app**, enter a name and description, and select **Web API**. Add `http://127.0.0.1:43827/spotify/callback` to **Redirect URIs** and save. For an app in Spotify Development Mode, the owner needs active Premium and other signing-in accounts must be allowed in the dashboard.
+2. Open the app`s **Settings** in the Spotify dashboard and copy its **Client ID**. Enter it in **Settings → Playback → Spotify** in Song Request Player, save, then restart. Choose **Connect Spotify** in the Player tab and authorize in your browser. The connection lasts until you disconnect or close the player. A Client Secret is unnecessary.
 3. Choose **Create Spotify Playlist** to save a private playlist with the current and waiting Spotify tracks in order. An original Spotify track is included if you substituted another source for in-app playback. The export reports skipped requests without Spotify tracks. Choose **Open Spotify Playlist**, then press Play in Spotify.
 
 For a [Spotify Development Mode app](https://developer.spotify.com/documentation/web-api/concepts/quota-modes), the Premium requirement applies to the developer app owner. If their Premium lapses, authenticated Spotify search, track metadata lookup, and playlist export stop working. Other signed-in users need to be on the app's allowlist. Sign-in may succeed while API requests from an unlisted account return HTTP 403.
 
-Without signing in, submit a public Spotify track link and use **Find on YouTube** when the request becomes current. Public track metadata is best effort. If the artist is missing, add it to the search. You can also request YouTube links or search YouTube directly.
+Each export creates a new playlist from the queue at that moment. The song request queue stays available for in-app playback.
 
-Each export creates a new playlist from the queue at that moment. Spotify controls its own playback order, including shuffle. The song request queue stays available for in-app playback.
+## YouTube playback and troubleshooting
 
-## Use yt-dlp for YouTube audio
-
-The Windows installer includes everything this mode needs. On Windows x64, launching from source with `npm start` downloads and verifies yt-dlp and its Node.js runtime the first time you play in this mode. Allow extra time for that first track and access to GitHub and nodejs.org. Later tracks reuse the tools in the app's user-data directory. On other platforms, source mode uses [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation) and Node.js or Deno from `PATH`.
+The Windows installer includes everything this mode needs.
 
 In **Settings → Playback → YouTube → Playback Method**, select **yt-dlp Audio**, save, and restart. Add a YouTube URL or search by song title, then select **Start Playback**. While a song plays, the app prepares the next queued track if it is from YouTube. If that file is ready in time, playback can start as soon as the queue advances. Preloading follows queue changes and discards audio for displaced requests. OBS can capture the app's audio.
 
@@ -196,6 +200,5 @@ Artwork uses YouTube thumbnails and SoundCloud cover images when available. Play
 2. Play a test track and check the new source's Audio Mixer meter. Record a short local clip and play it back. If Desktop Audio is capturing the same sound, remove that duplicate from the intended stream mix.
 3. Use music you have permission to play on your live stream and in VODs. [OBS Application Audio Capture Guide](https://obsproject.com/kb/application-audio-capture-guide) · [Twitch music options](https://help.twitch.tv/s/article/music-options-for-streamers)
 
-## Checks
-
-`npm test` covers link parsing, queue persistence, Twitch chat commands, local audio, and simulated YouTube search and playback restrictions. These checks use Node's built-in test runner and can run before installing Electron.
+**Much Love,**
+**-Bacon**

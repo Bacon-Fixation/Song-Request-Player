@@ -252,9 +252,10 @@ async function start() {
       "app.css": "app.css",
       "settings.js": "settings.js",
       "help.js": "help.js",
+      "header-badge.png": "header-badge.png",
     },
     () =>
-      `${commonPolicy}; frame-ancestors 'none'; script-src 'self'; media-src 'self'; img-src ${cspAvatarHosts}; frame-src ${provider.origin}`,
+      `${commonPolicy}; frame-ancestors 'none'; script-src 'self'; media-src 'self'; img-src 'self' ${cspAvatarHosts}; frame-src ${provider.origin}`,
     (id) => {
       const entry = queue.state.current;
       for (const candidate of [entry, outgoingAudio]) {
