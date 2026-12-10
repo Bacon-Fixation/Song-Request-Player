@@ -200,5 +200,5 @@ Artwork uses YouTube thumbnails and SoundCloud cover images when available. Play
 2. Play a test track and check the new source's Audio Mixer meter. Record a short local clip and play it back. If Desktop Audio is capturing the same sound, remove that duplicate from the intended stream mix.
 3. Use music you have permission to play on your live stream and in VODs. [OBS Application Audio Capture Guide](https://obsproject.com/kb/application-audio-capture-guide) · [Twitch music options](https://help.twitch.tv/s/article/music-options-for-streamers)
 
-**Much Love,**
+**Much Love,**<br>
 **-Bacon**
