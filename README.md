@@ -286,5 +286,4 @@ Under **Settings → OBS Song Queue**, configure the card appearance, maximum so
 3. Use music you have permission to play on your live stream and in VODs. [OBS Application Audio Capture Guide](https://obsproject.com/kb/application-audio-capture-guide) · [Twitch music options](https://help.twitch.tv/s/article/music-options-for-streamers)
 
 **Much Love,**<br>
-
 **-Bacon**
