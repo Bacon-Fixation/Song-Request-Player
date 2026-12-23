@@ -1226,7 +1226,17 @@ test(
           scopes: ["user:read:chat", "user:write:chat"],
         });
       }
-      if (url instanceof URL) return Response.json({ data: [{ id: "123" }] });
+      if (url instanceof URL) {
+        assert.equal(url.pathname, "/helix/users");
+        if (url.searchParams.has("id")) {
+          assert.equal(url.searchParams.get("id"), "1");
+          return Response.json({
+            data: [{ id: "1", display_name: "RequestBot" }],
+          });
+        }
+        assert.equal(url.searchParams.get("login"), "caster");
+        return Response.json({ data: [{ id: "123", display_name: "Caster" }] });
+      }
       if (url.endsWith("/subscriptions")) {
         assert.deepEqual(JSON.parse(options.body), {
           type,
@@ -1262,6 +1272,7 @@ test(
       return socket;
     });
     const statuses = [];
+    let identity;
     const delayed = Promise.withResolvers();
     const searchStarted = Promise.withResolvers();
     const requests = createRequests(queue, {
@@ -1282,7 +1293,10 @@ test(
         TWITCH_REWARDS_ENABLED: "off",
       },
       queue,
-      (value) => statuses.push(value),
+      (value, account) => {
+        statuses.push(value);
+        identity = account;
+      },
       requests,
     );
     t.after(stop);
@@ -1290,6 +1304,7 @@ test(
     socket.receive("session_welcome", { session: { id: "session" } });
     await new Promise(setImmediate);
     assert.equal(statuses.at(-1), "Connected");
+    assert.deepEqual(identity, { displayName: "RequestBot" });
     let sequence = 0;
     async function chat(text, fields = {}) {
       socket.receive("notification", {
@@ -1493,6 +1508,7 @@ test(
       ShardReconnecting: "shardReconnecting",
       ShardResume: "shardResume",
       InteractionCreate: "interactionCreate",
+      VoiceStateUpdate: "voiceStateUpdate",
     };
     const guildCommands = [
       {
@@ -1504,6 +1520,35 @@ test(
     ];
     class FakeDiscord extends EventEmitter {
       application = { id: "app" };
+      user = { displayName: "Song Bot" };
+      guilds = {
+        cache: new Map([
+          [
+            "123456789012345678",
+            {
+              name: "Bacon's Lounge",
+              voiceStates: { cache: new Map() },
+              members: { me: { displayName: "Lounge DJ" } },
+              channels: {
+                cache: new Map(),
+                fetch: async (id) => ({
+                  id,
+                  guildId: "123456789012345678",
+                  name: id === "234567890123456789" ? "song-requests" : "music",
+                  type: id === "456789012345678901" ? 2 : 0,
+                  joinable: true,
+                  speakable: true,
+                }),
+              },
+            },
+          ],
+        ]),
+      };
+      constructor() {
+        super();
+        this.guilds.fetch = async (id) => this.guilds.cache.get(id);
+        clients.push(this);
+      }
       commands = [];
       rest = {
         get: async () => [...guildCommands],
@@ -1529,10 +1574,6 @@ test(
           Object.assign(existing, body);
         },
       };
-      constructor() {
-        super();
-        clients.push(this);
-      }
       isReady() {
         return !this.destroyed;
       }
@@ -1551,7 +1592,8 @@ test(
     globalThis.songRequestTestDiscord = {
       Client: FakeDiscord,
       Events: discordEvents,
-      GatewayIntentBits: { Guilds: 1 },
+      GatewayIntentBits: { Guilds: 1, GuildVoiceStates: 128 },
+      ChannelType: { GuildVoice: 2 },
       Routes: {
         applicationGuildCommands: () => "/commands",
         applicationGuildCommand: (_app, _guild, id) => "/commands/" + id,
@@ -1582,12 +1624,22 @@ test(
       delete globalThis.songRequestTestDiscord;
     });
     const status = {};
+    const identities = {};
     const add = t.mock.fn(async () => ({
       track: { provider: "youtube", title: "Test Song" },
     }));
-    const chat = createChatConnections(queue, { add }, (name, value) => {
-      status[name] = value;
-    });
+    const memberChanges = [];
+    const chat = createChatConnections(
+      queue,
+      { add },
+      (name, value, identity) => {
+        status[name] = value;
+        identities[name] = identity;
+      },
+      undefined,
+      undefined,
+      (id) => memberChanges.push(id),
+    );
     t.after(chat.close);
     const active = {
       TWITCH_CHANNEL: "channel",
@@ -1606,6 +1658,58 @@ test(
       twitchRewards: "Disabled",
     });
     assert.deepEqual(clients[0].commands, ["songrequest", "songqueue"]);
+    assert.equal(
+      (await chat.voiceChannel(active.DISCORD_GUILD_ID, "456789012345678901"))
+        .name,
+      "music",
+    );
+    const guild = clients[0].guilds.cache.get(active.DISCORD_GUILD_ID);
+    const hostId = "123456789012345679";
+    const voiceId = "456789012345678901";
+    assert.equal(
+      chat.memberInVoiceChannel(active.DISCORD_GUILD_ID, voiceId, hostId),
+      false,
+    );
+    guild.voiceStates.cache.set(hostId, { channelId: voiceId });
+    clients[0].emit(
+      discordEvents.VoiceStateUpdate,
+      { channelId: null },
+      {
+        id: hostId,
+        guild: { id: active.DISCORD_GUILD_ID },
+        channelId: voiceId,
+      },
+    );
+    assert.equal(
+      chat.memberInVoiceChannel(active.DISCORD_GUILD_ID, voiceId, hostId),
+      true,
+    );
+    guild.voiceStates.cache.delete(hostId);
+    clients[0].emit(
+      discordEvents.VoiceStateUpdate,
+      { channelId: voiceId },
+      { id: hostId, guild: { id: active.DISCORD_GUILD_ID }, channelId: null },
+    );
+    assert.equal(
+      chat.memberInVoiceChannel(active.DISCORD_GUILD_ID, voiceId, hostId),
+      false,
+    );
+    assert.deepEqual(memberChanges, [hostId, hostId]);
+    await assert.rejects(
+      chat.voiceChannel(active.DISCORD_GUILD_ID, active.DISCORD_CHANNEL_ID),
+      /Choose a voice channel/,
+    );
+    assert.deepEqual(identities.discord, {
+      displayName: "Lounge DJ",
+      guildName: "Bacon's Lounge",
+      channelName: "song-requests",
+      channelRestricted: true,
+    });
+    clients[0].emit(discordEvents.ShardReconnecting);
+    assert.equal(identities.discord, undefined);
+    clients[0].emit(discordEvents.ShardResume);
+    await settle();
+    assert.equal(identities.discord.channelName, "song-requests");
     const service = guildCommands
       .find((command) => command.name === "songrequest")
       .options.find((option) => option.name === "service");
@@ -1841,6 +1945,45 @@ test(
     await settle();
     assert.deepEqual(queue.state.pending, []);
     assert.equal(replied, false);
+    assert.equal(identities.discord.channelName, "music");
+    chat.apply(active, { ...active, DISCORD_CHANNEL_ID: "" });
+    await settle();
+    assert.equal(identities.discord.channelRestricted, false);
+    assert.equal(identities.discord.channelName, undefined);
+
+    const disconnectedClient = clients.at(-1);
+    chat.apply(active, {
+      ...active,
+      DISCORD_CONNECTION_ENABLED: "off",
+      TWITCH_CONNECTION_ENABLED: "off",
+    });
+    await settle();
+    assert.equal(disconnectedClient.destroyed, true);
+    assert.equal(status.discord, "Disconnected (settings saved)");
+    assert.equal(status.twitch, "Disconnected (settings saved)");
+    assert.equal(status.twitchRewards, "Disconnected (settings saved)");
+    assert.equal(active.DISCORD_BOT_TOKEN, "working-token");
+    const clientsBefore = clients.length;
+    chat.apply(active, { ...active, QUEUE_LIMIT: 12 });
+    await settle();
+    assert.equal(clients.length, clientsBefore);
+    chat.apply(active, { ...active, DISCORD_CONNECTION_ENABLED: "on" });
+    await settle();
+    assert.equal(status.discord, "Connected");
+    assert.equal(clients.length, clientsBefore + 1);
+    assert.equal(status.twitch, "Disconnected (settings saved)");
+    chat.apply(active, {
+      ...active,
+      TWITCH_CONNECTION_ENABLED: "on",
+      TWITCH_OAUTH_TOKEN: "oauth:testtoken",
+    });
+    await settle();
+    assert.equal(status.twitch, "Connecting to Twitch chat");
+    assert.equal(status.twitchRewards, "Disabled");
+    const activeSocket = sockets.at(-1);
+    chat.apply(active, { ...active, TWITCH_CONNECTION_ENABLED: "off" });
+    assert.equal(activeSocket.closed, true);
+    assert.equal(active.TWITCH_OAUTH_TOKEN, "oauth:testtoken");
   },
 );
 
@@ -2205,4 +2348,27 @@ test("the Song Queue overlay serves the ordered requests with its own appearance
   assert.match(data.entries[0].artwork, /abcdefghijk/);
   requests = [];
   assert.deepEqual(JSON.parse((await request(url.pathname)).body).entries, []);
+});
+
+test("Discord trim persists independently of master volume and old queues use a safe default", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "srp-discord-volume-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "queue.json");
+  await writeFile(
+    file,
+    JSON.stringify({ current: null, pending: [], volume: 30 }),
+  );
+  const queue = new RequestQueue(file, {});
+  assert.equal(queue.state.discordVolume, 75);
+  queue.discordVolume(20);
+  queue.discordMonitor("auto");
+  queue.volume(50);
+  queue.discordVolume(-1);
+  queue.discordVolume(101);
+  const reopened = new RequestQueue(file, {});
+  assert.equal(reopened.state.volume, 50);
+  assert.equal(reopened.state.discordVolume, 20);
+  assert.equal(reopened.state.discordMonitor, "auto");
+  reopened.discordVolume(0);
+  assert.equal(new RequestQueue(file, {}).state.discordVolume, 0);
 });

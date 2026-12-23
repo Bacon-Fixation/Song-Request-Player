@@ -46,6 +46,8 @@ class RequestQueue {
       current: null,
       pending: [],
       volume: 65,
+      discordVolume: 75,
+      discordMonitor: "normal",
       normalizeVolume: true,
       requestsOpen: true,
       recent: [],
@@ -81,6 +83,17 @@ class RequestQueue {
       current: saved.current,
       pending: saved.pending,
       volume: saved.volume,
+      discordMonitor: ["normal", "discord", "auto"].includes(
+        saved.discordMonitor,
+      )
+        ? saved.discordMonitor
+        : "normal",
+      discordVolume:
+        Number.isInteger(saved.discordVolume) &&
+        saved.discordVolume >= 0 &&
+        saved.discordVolume <= 100
+          ? saved.discordVolume
+          : 75,
       normalizeVolume: saved.normalizeVolume !== false,
       requestsOpen: saved.requestsOpen !== false,
       recent: Array.isArray(saved.recent)
@@ -319,6 +332,26 @@ class RequestQueue {
       value !== this.state.volume
     ) {
       this.update({ ...this.state, volume: value });
+    }
+  }
+
+  discordMonitor(value) {
+    if (
+      ["normal", "discord", "auto"].includes(value) &&
+      value !== this.state.discordMonitor
+    ) {
+      this.update({ ...this.state, discordMonitor: value });
+    }
+  }
+
+  discordVolume(value) {
+    if (
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= 100 &&
+      value !== this.state.discordVolume
+    ) {
+      this.update({ ...this.state, discordVolume: value });
     }
   }
 

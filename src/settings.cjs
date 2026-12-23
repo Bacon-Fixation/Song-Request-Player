@@ -1,3 +1,4 @@
+const { connectionDefaults } = require("./service-connections.cjs");
 const fs = require("node:fs/promises");
 const { basename, dirname, join, resolve } = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -26,6 +27,7 @@ const {
 const { parsePlaylist } = require("./fallback-playlist.cjs");
 
 const playbackDefaults = {
+  FALLBACK_PLAYLISTS: [],
   FALLBACK_PLAYLIST_URL: "",
   FALLBACK_PLAYLIST_SHUFFLE: "off",
   NORMALIZATION_TARGET_DB: -20,
@@ -37,6 +39,7 @@ const playbackDefaults = {
 };
 
 const defaults = {
+  ...connectionDefaults,
   ...playbackDefaults,
   TWITCH_CHANNEL: "",
   TWITCH_REQUEST_COMMAND: "!sr",
@@ -48,6 +51,12 @@ const defaults = {
   TWITCH_VIP_TRACK_LIMIT: "",
   DISCORD_GUILD_ID: "",
   DISCORD_CHANNEL_ID: "",
+  DISCORD_VOICE_CHANNEL_ID: "",
+  DISCORD_MONITOR_USER_ID: "",
+  DISCORD_MONITOR_OBS_INPUT: "",
+  DISCORD_MONITOR_OBS_PORT: 4455,
+  HOST_MONITOR_MODE: "player",
+  DISCORD_VOICE_CAPTURE_DEVICE: "",
   DISCORD_REQUEST_COMMAND: defaultDiscordRequestCommand,
   DISCORD_QUEUE_COMMAND: defaultDiscordQueueCommand,
   YOUTUBE_REGION_CODE: "US",
@@ -71,10 +80,12 @@ const defaults = {
 const credentialNames = [
   "TWITCH_OAUTH_TOKEN",
   "DISCORD_BOT_TOKEN",
+  "DISCORD_MONITOR_OBS_PASSWORD",
   "YOUTUBE_API_KEY",
 ];
 const legacyRewardToken = "TWITCH_REWARD_TOKEN";
 const ranges = {
+  DISCORD_MONITOR_OBS_PORT: [1, 65535],
   OBS_QUEUE_MAX_SONGS: [0, 500],
   NORMALIZATION_ATTACK_MS: [0, 1000],
   NORMALIZATION_RELEASE_MS: [0, 1000],
@@ -117,12 +128,40 @@ function record(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function normalizePlaylists(raw) {
+  if (!Array.isArray(raw)) throw new Error("Invalid saved fallback playlists.");
+  const urls = new Set();
+  return raw.map((entry) => {
+    if (
+      !record(entry) ||
+      typeof entry.name !== "string" ||
+      entry.name.length > 100 ||
+      /[\u0000-\u001f\u007f]/.test(entry.name) ||
+      typeof entry.url !== "string" ||
+      entry.url.length > 512
+    ) {
+      throw new Error(
+        "Enter a fallback playlist link and a name of up to 100 characters.",
+      );
+    }
+    const { url } = parsePlaylist(entry.url.trim());
+    if (urls.has(url))
+      throw new Error("Save each fallback playlist link only once.");
+    urls.add(url);
+    return { name: entry.name.trim(), url };
+  });
+}
+
 function normalize(values, names) {
   if (!record(values)) throw new Error("Invalid settings data.");
   const result = {};
   for (const name of names) {
     if (!Object.hasOwn(values, name)) continue;
     const raw = values[name];
+    if (name === "FALLBACK_PLAYLISTS") {
+      result[name] = normalizePlaylists(raw);
+      continue;
+    }
     const overlayName = queueOverlayKeys.some(
       (key) => queueOverlayKey(key) === name,
     )
@@ -171,6 +210,32 @@ function normalize(values, names) {
       throw new Error(`Invalid value for ${name}.`);
     }
     let value = String(raw).trim();
+    if (
+      Object.hasOwn(connectionDefaults, name) &&
+      !["on", "off"].includes(value)
+    )
+      throw new Error("Choose On or Off for the service connection.");
+    if (name === "HOST_MONITOR_MODE" && !["player", "obs"].includes(value))
+      throw new Error("Choose a host monitoring mode.");
+    if (
+      name === "DISCORD_VOICE_CAPTURE_DEVICE" &&
+      (value.length > 256 || /[:"]/.test(value))
+    )
+      throw new Error(
+        "Enter a DirectShow recording device name up to 256 characters, without colons or quotes.",
+      );
+    if (
+      name === "DISCORD_MONITOR_USER_ID" &&
+      value &&
+      !/^\d{17,20}$/.test(value)
+    )
+      throw new Error("Enter a valid Discord user ID.");
+    if (
+      name === "DISCORD_VOICE_CHANNEL_ID" &&
+      value &&
+      !/^\d{17,20}$/.test(value)
+    )
+      throw new Error("Enter a valid Discord voice channel ID.");
     if (name === "FALLBACK_PLAYLIST_SHUFFLE" && !["on", "off"].includes(value))
       throw new Error("Choose a fallback playlist order.");
     if (name === "FALLBACK_PLAYLIST_URL" && value)
@@ -297,7 +362,25 @@ function normalize(values, names) {
 }
 
 function mergeSettings(values, patch, names) {
-  const next = { ...values, ...normalize(patch, names) };
+  const normalized = normalize(patch, names);
+  const next = { ...values, ...normalized };
+  const active = next.FALLBACK_PLAYLIST_URL;
+  if (
+    active &&
+    !next.FALLBACK_PLAYLISTS.some((entry) => entry.url === active)
+  ) {
+    if (!Object.hasOwn(normalized, "FALLBACK_PLAYLIST_URL")) {
+      next.FALLBACK_PLAYLIST_URL = "";
+    } else if (Object.hasOwn(normalized, "FALLBACK_PLAYLISTS")) {
+      throw new Error("Choose a saved playlist for fallback playback.");
+    } else {
+      // Older settings and backups store only the active URL.
+      next.FALLBACK_PLAYLISTS = [
+        ...next.FALLBACK_PLAYLISTS,
+        { name: "", url: active },
+      ];
+    }
+  }
   if (next.TWITCH_REQUEST_COMMAND === next.TWITCH_QUEUE_COMMAND) {
     throw new Error(
       "The Twitch request and queue commands must have different names.",

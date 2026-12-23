@@ -16,8 +16,10 @@ test("normalization lowers loud audio, bounds boosts, ignores silence, and reset
     },
   });
   const node = () => ({
+    destinations: [],
     connect(next) {
       this.connected = next;
+      this.destinations.push(next);
       return next;
     },
     disconnect() {
@@ -66,12 +68,18 @@ test("normalization lowers loud audio, bounds boosts, ignores silence, and reset
       measure = undefined;
     },
   });
+  const output = { host: node(), stream: node() };
   const normalizer = create(
     { paused: false, seeking: false, readyState: 4 },
     context,
     0.65,
+    output,
   );
   const [adjustment, master] = gains;
+  assert.deepEqual(gains[2].connected.destinations, [
+    output.host,
+    output.stream,
+  ]);
   assert.equal(master.gain.value, 0.65);
   normalizer.start(true);
   assert.equal(adjustment.connected, limiter);

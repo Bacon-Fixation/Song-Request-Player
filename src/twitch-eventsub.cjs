@@ -92,7 +92,7 @@ function connectEventSub({
       throw new Error("Twitch could not create the EventSub subscription.");
     if (!peer.retired && !signal.aborted) {
       delay = 1000;
-      status(ready);
+      status(ready, auth.identity);
     }
   }
 
@@ -136,7 +136,7 @@ function connectEventSub({
               retire(primary);
               primary = peer;
               replacement = undefined;
-              status(ready);
+              status(ready, auth.identity);
             } else {
               subscribe(peer, session.id).catch((error) => {
                 if (!peer.retired) failure(error);

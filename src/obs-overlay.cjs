@@ -270,6 +270,7 @@ async function serveOverlay(
   getSettings,
   port = overlayPort,
   getPending = () => [],
+  audioRelay,
 ) {
   const server = await serve(
     {
@@ -279,13 +280,17 @@ async function serveOverlay(
       "song-queue.html": "song-queue.html",
       "song-queue.js": "song-queue.js",
       "song-queue.css": "song-queue.css",
+      "stream-audio.html": "stream-audio.html",
+      "stream-audio.js": "stream-audio.js",
+      "stream-audio-worklet.js": "stream-audio-worklet.js",
     },
     () =>
-      `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https://i.ytimg.com https://*.sndcdn.com ${cspAvatarHosts}; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://127.0.0.1:${port}; img-src https://i.ytimg.com https://*.sndcdn.com ${cspAvatarHosts}; base-uri 'none'; frame-ancestors 'none'`,
     undefined,
     {
       port,
       prefix: "/obs/",
+      upgrade: audioRelay?.upgrade,
       getSongQueue: () => {
         const saved = getSettings();
         const settings = Object.fromEntries(
@@ -382,7 +387,13 @@ async function serveOverlay(
   return {
     url: server.base + overlayPath,
     queueUrl: server.base + "song-queue.html",
-    close: server.close,
+    audioUrl:
+      audioRelay && server.base + "stream-audio.html#" + audioRelay.listenerKey,
+    audioPublisher: audioRelay?.publisherUrl(server.origin),
+    close: () => {
+      audioRelay?.close();
+      server.close();
+    },
   };
 }
 

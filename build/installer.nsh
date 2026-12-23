@@ -29,7 +29,7 @@
     Pop $0
     ${NSD_OnClick} $0 SongRequestOpenKofi
 
-    ${NSD_CreateButton} 118u 83u 112u 17u "GitHub profile"
+    ${NSD_CreateButton} 118u 83u 112u 17u "GitHub Profile"
     Pop $0
     ${NSD_OnClick} $0 SongRequestOpenGitHub
 

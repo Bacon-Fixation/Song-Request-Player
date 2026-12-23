@@ -82,7 +82,12 @@ test("Spotify fallback uses trusted YouTube matches and preserves the Spotify li
   };
   const started = [];
   const fallback = createFallbackPlaylist({
-    spotify: { readPlaylist: async () => [recording] },
+    spotify: {
+      readPlaylist: async (_id, limit) => {
+        assert.equal(limit, 500);
+        return [recording];
+      },
+    },
     youtube: {
       search: async () => [{ ...first, channel: "Someone else" }, first],
     },
@@ -93,6 +98,34 @@ test("Spotify fallback uses trusted YouTube matches and preserves the Spotify li
   fallback.configure(spotifyPlaylist);
   await fallback.fill();
   assert.deepEqual(started, [[first, recording]]);
+});
+
+test("switching fallback playlists while loading starts only the new selection", async () => {
+  const pending = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  const started = [];
+  const original = parsePlaylist(youtubePlaylist).id;
+  const fallback = createFallbackPlaylist({
+    youtube: {
+      readPlaylist: (id) => (id === original ? pending.promise : [second]),
+    },
+    idle: () => true,
+    start(track) {
+      started.push(track);
+      secondStarted.resolve();
+    },
+    publish() {},
+  });
+  fallback.configure(youtubePlaylist);
+  const firstLoad = fallback.fill();
+  fallback.configure(youtubePlaylist + "2");
+  pending.resolve([first]);
+  await firstLoad;
+  await secondStarted.promise;
+  assert.deepEqual(started, [second]);
+  fallback.configure("");
+  await fallback.fill();
+  assert.equal(fallback.view().enabled, false);
 });
 
 test("fallback does not use queue capacity, survive restart or enter request history", (t) => {
@@ -190,6 +223,25 @@ test("the reported YouTube playlist uses the second reader when the first return
     [first.url, second.url],
   );
 });
+test("the secondary public YouTube reader loads up to 500 entries across continuation pages", async () => {
+  const { createYouTube } = require("../src/youtube.cjs");
+  const makePage = (offset) => ({
+    items: Array.from({ length: 50 }, (_, index) => ({
+      id: String(offset + index).padStart(11, "0"),
+      title: "Song " + (offset + index + 1),
+    })),
+    has_continuation: true,
+    getContinuation: async () => makePage(offset + 50),
+  });
+  const youtube = createYouTube({
+    searchClient: { getPlaylist: async () => ({ videos: [] }) },
+    createInnertube: async () => ({ getPlaylist: async () => makePage(0) }),
+  });
+  const tracks = await youtube.readPlaylist(parsePlaylist(youtubePlaylist).id);
+  assert.equal(tracks.length, 500);
+  assert.equal(tracks.at(-1).title, "Song 500");
+});
+
 test("playlist diagnostics identify Music Only and embedded restrictions while accepting omitted flags", async () => {
   const { createYouTube } = require("../src/youtube.cjs");
   let video = {
@@ -221,6 +273,7 @@ test("yt-dlp Audio discovers the reported playlist through yt-dlp without downlo
   const { createYouTubeAudio } = require("../src/youtube-audio.cjs");
   const id = "PL0GvsLQil0MmYC96KEs_7dTNsLm1PS6JX";
   let calls = 0;
+  const limits = [];
   const audio = createYouTubeAudio(tmpdir(), {
     find: async () => "yt-dlp",
     run: async (binary, args) => {
@@ -228,6 +281,7 @@ test("yt-dlp Audio discovers the reported playlist through yt-dlp without downlo
       assert.equal(binary, "yt-dlp");
       assert.ok(args.includes("--flat-playlist"));
       assert.ok(args.includes("--skip-download"));
+      limits.push(args[args.indexOf("--playlist-end") + 1]);
       assert.equal(args.at(-1), "https://www.youtube.com/playlist?list=" + id);
       return {
         stdout: JSON.stringify({
@@ -264,6 +318,7 @@ test("yt-dlp Audio discovers the reported playlist through yt-dlp without downlo
   assert.deepEqual(started, [first.url]);
   assert.equal((await audio.readPlaylist(url))[0].id, first.mediaId);
   assert.equal(calls, 3);
+  assert.deepEqual(limits, ["200", "500", "500"]);
 });
 test("fallback shuffle exposes upcoming order without taking priority from a request", async () => {
   let idle = false;

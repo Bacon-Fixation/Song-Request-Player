@@ -14,10 +14,13 @@ const {
 const { delimiter, dirname, isAbsolute, join } = require("node:path");
 const { promisify } = require("node:util");
 const { parseTrack } = require("./links.cjs");
-const { parsePlaylist } = require("./fallback-playlist.cjs");
+const {
+  parsePlaylist,
+  maxFallbackPlaylistEntries,
+} = require("./fallback-playlist.cjs");
 
 const execute = promisify(execFile);
-const maxBytes = 32 * 1024 * 1024;
+const maxBytes = 180 * 1024 * 1024;
 const extensions = ["m4a", "webm"];
 const jobKey = (entry) =>
   entry ? JSON.stringify([entry.id, entry.track.url]) : undefined;
@@ -130,7 +133,7 @@ function createYouTubeAudio(
     };
   }
 
-  async function readPlaylist(input, limit = 200) {
+  async function readPlaylist(input, limit = maxFallbackPlaylistEntries) {
     const value = typeof input === "string" ? input.trim() : "";
     const link = /^[A-Za-z0-9_-]{10,100}$/.test(value)
       ? "https://www.youtube.com/playlist?list=" + value
@@ -147,7 +150,7 @@ function createYouTubeAudio(
       throw new Error("yt-dlp needs a YouTube playlist URL.");
     if (!Number.isInteger(limit) || limit < 1)
       throw new Error("Invalid yt-dlp playlist entry limit.");
-    limit = Math.min(limit, 200);
+    limit = Math.min(limit, maxFallbackPlaylistEntries);
     const { signal } = playlistAbort;
     const { binary, runtime } = await getTools(signal);
     signal.throwIfAborted();
@@ -177,7 +180,7 @@ function createYouTubeAudio(
         {
           windowsHide: true,
           timeout: 45_000,
-          maxBuffer: 4 * 1024 * 1024,
+          maxBuffer: 16 * 1024 * 1024,
           signal,
         },
       );
@@ -258,7 +261,7 @@ function createYouTubeAudio(
         {
           cwd: current.directory,
           windowsHide: true,
-          timeout: 60_000,
+          timeout: 120_000,
           maxBuffer: 256 * 1024,
           signal: current.abort.signal,
         },
@@ -293,7 +296,7 @@ function createYouTubeAudio(
       }
     }
     throw new Error(
-      "yt-dlp did not return playable audio. Choose a recorded track under one hour and 32 MB.",
+      "yt-dlp did not return playable audio. Choose a recorded track under two hour and 180 MB.",
     );
   }
 

@@ -85,6 +85,25 @@ function openPlayer(initialState, actions = {}, audioFeatures = {}) {
   return { element, publish };
 }
 
+test("the virtual cable route opens Windows audio settings and has no OBS mute control", async () => {
+  const opened = [];
+  const { element } = openPlayer(
+    Promise.resolve({
+      ...snapshot,
+      useVirtualCable: true,
+      windowsVolumeMixer: true,
+    }),
+    { openWindowsVolumeMixer: async () => opened.push("volume mixer") },
+  );
+  await tick();
+  assert.equal(element("mute-host").hidden, true);
+  assert.equal(element("open-audio-mixer").hidden, false);
+  assert.match(element("obs-audio-status").textContent, /virtual cable/);
+  element("open-audio-mixer").dispatchEvent(new Event("click"));
+  await tick();
+  assert.deepEqual(opened, ["volume mixer"]);
+});
+
 test("startup push recovers the player when the initial state request fails", async () => {
   const { element, publish } = openPlayer(
     Promise.reject(new Error("Player action unavailable.")),
@@ -310,10 +329,10 @@ test("player copies the OBS URL and reports when local audio starts, pauses and 
   ];
   assert.deepEqual(structuredClone(calls), [
     "copy",
-    ["start", "test", url],
+    ["start", "test", url, 12],
     sample,
     ["stop", "test", url],
-    ["start", "test", url],
+    ["start", "test", url, 12],
     sample,
     ["stop", "test", url],
     ["advance", "test"],
@@ -618,4 +637,251 @@ test("OBS browser renderer shows selected media details, updates the theme and c
   data = null;
   await refresh();
   assert.equal(card.hidden, true);
+});
+
+test("player previews master and Discord trim separately and commits both values", async () => {
+  const calls = [];
+  const { element } = openPlayer(
+    Promise.resolve({
+      ...snapshot,
+      discordVoice: { configured: true },
+      discordVolume: 30,
+    }),
+    {
+      previewDiscordGain: async (volume, trim) =>
+        calls.push(["preview", volume, trim]),
+      volume: async (value) => calls.push(["master", value]),
+      discordVolume: async (value) => calls.push(["discord", value]),
+    },
+  );
+  await tick();
+  assert.equal(element("discord-volume").value, 30);
+  assert.equal(element("discord-volume-value").value, "30%");
+  element("volume").value = "20";
+  element("volume").dispatchEvent(new Event("input"));
+  element("volume").dispatchEvent(new Event("change"));
+  element("discord-volume").value = "0";
+  element("discord-volume").dispatchEvent(new Event("input"));
+  element("discord-volume").dispatchEvent(new Event("change"));
+  await tick();
+  assert.deepEqual(calls, [
+    ["preview", 20, undefined],
+    ["master", 20],
+    ["preview", undefined, 0],
+    ["discord", 0],
+  ]);
+  assert.equal(element("discord-volume-value").value, "0%");
+  assert.equal(element("volume-value").value, "20%");
+});
+
+test("Discord monitoring suppresses only local playback and restores it when Discord stops", async () => {
+  const changes = [];
+  const local = {
+    id: "song",
+    track: {
+      provider: "local",
+      url: "http://127.0.0.1:12345/audio/song",
+      title: "Song",
+    },
+    requester: { name: "Host" },
+  };
+  const base = {
+    ...snapshot,
+    current: local,
+    discordVoice: { configured: true },
+    discordMonitor: "auto",
+    discordMonitoring: { active: false, userConfigured: true },
+  };
+  const { element, publish } = openPlayer(Promise.resolve(base), {
+    discordMonitor: async (mode) => changes.push(mode),
+  });
+  await tick();
+  assert.equal(element("discord-monitor").value, "auto");
+  publish({
+    ...base,
+    discordMonitoring: { active: true, userConfigured: true, inChannel: true },
+  });
+  assert.equal(element("audio").muted, true);
+  assert.match(
+    element("discord-monitor-status").textContent,
+    /Listening through Discord/,
+  );
+  publish(base);
+  assert.equal(element("audio").muted, false);
+  publish({
+    ...base,
+    useVirtualCable: true,
+    discordMonitoring: { active: true, userConfigured: true },
+  });
+  assert.equal(element("audio").muted, false);
+  assert.match(
+    element("discord-monitor-status").textContent,
+    /cable feed stays on/,
+  );
+  element("discord-monitor").value = "normal";
+  element("discord-monitor").dispatchEvent(new Event("change"));
+  await tick();
+  assert.deepEqual(changes, ["normal"]);
+});
+
+test("Discord playback controls are hidden until voice setup is saved and remain available during reconnect", async () => {
+  const changes = [];
+  const base = {
+    ...snapshot,
+    discordVoice: { configured: false },
+    discordMonitor: "auto",
+    discordVolume: 35,
+  };
+  const { element, publish } = openPlayer(Promise.resolve(base), {
+    discordMonitor: async (value) => changes.push(value),
+    discordVolume: async (value) => changes.push(value),
+    previewDiscordGain: async (_value, trim) => changes.push(trim),
+  });
+  await tick();
+  assert.equal(element("discord-trim-control").hidden, true);
+  assert.equal(element("discord-monitor-controls").hidden, true);
+  assert.equal(element("discord-volume").disabled, true);
+  assert.equal(element("discord-monitor").disabled, true);
+  element("discord-monitor").dispatchEvent(new Event("change"));
+  element("discord-volume").dispatchEvent(new Event("input"));
+  element("discord-volume").dispatchEvent(new Event("change"));
+  assert.deepEqual(changes, []);
+  assert.equal(element("volume").disabled, undefined);
+  publish({
+    ...base,
+    discordVoice: { configured: true, available: false },
+    statuses: { ...snapshot.statuses, discord: "Reconnecting" },
+  });
+  assert.equal(element("discord-trim-control").hidden, false);
+  assert.equal(element("discord-monitor-controls").hidden, false);
+  assert.equal(element("discord-volume").disabled, false);
+  assert.equal(element("discord-monitor").disabled, false);
+  assert.equal(element("discord-volume").value, 35);
+  assert.equal(element("discord-monitor").value, "auto");
+  publish(base);
+  assert.equal(element("discord-trim-control").hidden, true);
+  assert.equal(element("discord-monitor-controls").hidden, true);
+});
+
+test("connection controls toggle saved service state independently and report inline failures", async () => {
+  const calls = [];
+  const connections = {
+    twitch: { configured: true, enabled: true },
+    discord: { configured: true, enabled: false },
+    youtube: { configured: false, enabled: true },
+    spotify: { configured: true, enabled: false },
+  };
+  const state = {
+    ...snapshot,
+    serviceConnections: connections,
+    spotifySessionSaved: true,
+    spotifyConnected: false,
+  };
+  const { element, publish } = openPlayer(Promise.resolve(state), {
+    setServiceConnection: async (...args) => {
+      calls.push(args);
+      if (args[0] === "discord" && args[1] === false)
+        throw new Error("Connection could not be changed");
+    },
+    connectSpotify: async () => {
+      calls.push(["spotify", true]);
+    },
+    disconnectSpotify: async () => {
+      calls.push(["spotify", false]);
+    },
+  });
+  await tick();
+  assert.equal(
+    element("twitch-connection-toggle").textContent,
+    "Disconnect Twitch",
+  );
+  assert.equal(
+    element("discord-connection-toggle").textContent,
+    "Connect Discord",
+  );
+  assert.equal(element("youtube-connection-toggle").disabled, true);
+  assert.equal(element("spotify-connect").textContent, "Connect Spotify");
+  assert.equal(element("spotify-forget").hidden, false);
+  element("twitch-connection-toggle").dispatchEvent(new Event("click"));
+  element("discord-connection-toggle").dispatchEvent(new Event("click"));
+  element("spotify-connect").dispatchEvent(new Event("click"));
+  await tick();
+  assert.deepEqual(calls, [
+    ["twitch", false],
+    ["discord", true],
+    ["spotify", true],
+  ]);
+  publish({
+    ...state,
+    serviceConnections: {
+      ...connections,
+      twitch: { configured: true, enabled: false },
+      discord: { configured: true, enabled: true },
+    },
+    spotifyConnected: true,
+  });
+  assert.equal(
+    element("twitch-connection-toggle").textContent,
+    "Connect Twitch",
+  );
+  assert.equal(
+    element("discord-connection-toggle").textContent,
+    "Disconnect Discord",
+  );
+  assert.equal(element("retry-twitch-rewards").disabled, true);
+  element("spotify-connect").dispatchEvent(new Event("click"));
+  await tick();
+  assert.deepEqual(calls.at(-1), ["spotify", false]);
+  element("discord-connection-toggle").dispatchEvent(new Event("click"));
+  await tick();
+  assert.equal(
+    element("discord-service-status").textContent,
+    "Connection could not be changed",
+  );
+});
+
+test("Help wizard contains every service setup step and aligned form fields", () => {
+  const panel = html.slice(html.indexOf('id="help-panel"'));
+  const steps = [...panel.matchAll(/data-step="([^"]+)"/g)].map((m) => m[1]);
+  const providers = [...panel.matchAll(/data-provider="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual(steps, [
+    "spotify",
+    "discord",
+    "twitch",
+    "youtube",
+    "finish",
+  ]);
+  assert.deepEqual(providers, steps.slice(0, -1));
+  assert.match(panel, /data-help-link="twitch-token-generator"/);
+  assert.match(panel, /name="YOUTUBE_API_KEY"[^>]*data-credential/);
+  assert.match(panel, /name="YOUTUBE_LIVE_VIDEO"/);
+  for (const name of [
+    "Connect, Disconnect, and Manage Services",
+    "Discord Voice and Listening Without Double Audio",
+    "Fallback Playlists and Continuous Playback",
+    "Volume Normalization and Audio Crossfade",
+    "Show the Song Queue in OBS",
+  ]) {
+    assert.ok(panel.includes(name), name);
+  }
+});
+
+test("settings cards retain unique control IDs and distinct Discord voice configuration", () => {
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const settings = html.slice(
+    html.indexOf('id="settings-panel"'),
+    html.indexOf('id="help-panel"'),
+  );
+  assert.match(
+    settings,
+    /<section aria-labelledby="discord-settings">[\s\S]*?name="DISCORD_BOT_TOKEN"[\s\S]*?<\/section>/,
+  );
+  assert.match(
+    settings,
+    /<section aria-labelledby="discord-voice-settings">[\s\S]*?name="DISCORD_VOICE_CHANNEL_ID"[\s\S]*?id="join-discord-voice"[\s\S]*?<\/section>/,
+  );
+  assert.match(settings, /settings-fields-compact/);
 });

@@ -3,6 +3,7 @@ const decks = [$("audio"), $("audio-next")];
 let audio = decks[0];
 const normalizers = new WeakMap();
 let audioContext;
+let streamOutput;
 let outgoingAudio;
 const labels = {
   youtube: "YouTube",
@@ -23,6 +24,14 @@ let phase = "Ready";
 let watchdog;
 let searchAttempt = 0;
 let spotifyBusy = false;
+let spotifyError = "";
+const serviceBusy = new Set();
+const serviceErrors = new Map();
+const chatServiceNames = {
+  twitch: "Twitch",
+  discord: "Discord",
+  youtube: "YouTube Chat",
+};
 let spotifyPlaylist;
 let audioNormalizer;
 let telemetryTimer;
@@ -108,12 +117,14 @@ let requesterKey;
 
 function render() {
   if (!state) return;
+  renderHostMonitor();
   const { current, pending, statuses } = state;
   const provider = current?.track.provider;
   const embeddingBlocked = phase === "Embedding Blocked";
   const needsSource = needsPlayableSource(provider) || embeddingBlocked;
   for (const [name, text] of Object.entries(statuses))
     $(name).textContent = text;
+  renderServiceControls();
   $("title").textContent = current?.track.title ?? "Queue is empty";
   const nextRequester = current
     ? JSON.stringify([
@@ -183,13 +194,23 @@ function render() {
       (entry?.track.provider === "spotify" ||
         entry?.original?.provider === "spotify"),
   );
-  $("spotify-status").textContent = state.spotifyConnected
+  const spotifyConfigured = state.serviceConnections?.spotify?.configured;
+  const spotifyStatus = state.spotifyConnected
     ? "Connected"
-    : "Disconnected";
-  $("spotify-connect").disabled = spotifyBusy;
+    : state.spotifySessionSaved
+      ? "Disconnected (sign-in saved)"
+      : "Disconnected";
+  $("spotify-status").textContent = spotifyStatus;
+  $("spotify-service-status").textContent = spotifyBusy
+    ? "Working..."
+    : spotifyError ||
+      (spotifyConfigured === false ? "Save Client ID first" : spotifyStatus);
+  $("spotify-connect").disabled = spotifyBusy || spotifyConfigured === false;
   $("spotify-connect").textContent = state.spotifyConnected
     ? "Disconnect Spotify"
     : "Connect Spotify";
+  $("spotify-forget").hidden = !state.spotifySessionSaved;
+  $("spotify-forget").disabled = spotifyBusy || !state.spotifySessionSaved;
   $("spotify-export").disabled =
     spotifyBusy || !state.spotifyConnected || !hasSpotify;
   for (const id of ["normalize-volume", "settings-normalize-volume"]) {
@@ -232,6 +253,120 @@ function render() {
   $("copy-obs-overlay").disabled = !state.overlayAvailable;
   $("copy-obs-queue").disabled = !state.overlayAvailable;
   $("obs-overlay-error").textContent = state.overlayError || "";
+}
+
+function supportsStreamAudio(entry) {
+  return (
+    entry?.track.provider === "local" ||
+    (entry?.track.provider === "youtube" && state.youtubePlayback === "yt-dlp")
+  );
+}
+
+function renderServiceControls() {
+  for (const [service, label] of Object.entries(chatServiceNames)) {
+    const connection = state.serviceConnections?.[service];
+    const toggle = $(service + "-connection-toggle");
+    const retry = $(service + "-connection-retry");
+    const busy = serviceBusy.has(service);
+    const configured = Boolean(connection?.configured);
+    const enabled = Boolean(connection?.enabled);
+    const status = state.statuses[service];
+    toggle.disabled = busy || !configured;
+    toggle.textContent =
+      (enabled && configured ? "Disconnect " : "Connect ") + label;
+    retry.hidden =
+      !configured ||
+      !enabled ||
+      /^(Connected|Listening|Connecting|Reconnecting|Checking|Signing in|Joining)/.test(
+        status || "",
+      );
+    retry.disabled = busy;
+    $(service + "-service-status").textContent = busy
+      ? "Working..."
+      : serviceErrors.get(service) ||
+        (!configured ? "Save connection settings first" : status);
+  }
+  $("retry-twitch-rewards").disabled =
+    state.serviceConnections?.twitch?.enabled === false;
+}
+
+function renderHostMonitor() {
+  const button = $("mute-host");
+  const copyAudio = $("copy-obs-audio");
+  const status = $("obs-audio-status");
+  const useCable = Boolean(state.useVirtualCable);
+  button.hidden = useCable;
+  copyAudio.hidden = useCable;
+  $("open-audio-mixer").hidden = !useCable || !state.windowsVolumeMixer;
+  const { listening, muted, failed } = streamOutput?.state() ?? {};
+  const supported = !state.current || supportsStreamAudio(state.current);
+  const monitor = state.discordMonitoring;
+  const discordConfigured = state.discordVoice?.configured === true;
+  $("discord-trim-control").hidden = !discordConfigured;
+  $("discord-monitor-controls").hidden = !discordConfigured;
+  $("discord-volume").disabled = !discordConfigured;
+  $("discord-monitor").disabled = !discordConfigured;
+  const discordMuted = Boolean(
+    discordConfigured && monitor?.active && supported && !useCable,
+  );
+  streamOutput?.muteDiscord?.(discordMuted);
+  // With no Web Audio graph, native media can be muted directly (Discord uses a separate encode).
+  for (const deck of decks)
+    if (!normalizers.get(deck)) deck.muted = discordMuted;
+  const monitorStatus = $("discord-monitor-status");
+  let monitorMessage = "Normal monitoring";
+  if (state.discordMonitor === "auto" && !monitor?.userConfigured)
+    monitorMessage =
+      "Save My Discord User ID in Connections to enable automatic switching.";
+  else if (monitor?.active) {
+    monitorMessage = useCable
+      ? "Discord monitoring selected; the cable feed stays on."
+      : "Listening through Discord; player speakers off.";
+    if (monitor.obs?.error) monitorMessage += " " + monitor.obs.error;
+    else if (monitor.obs?.busy)
+      monitorMessage += " Updating OBS music monitoring...";
+    else if (monitor.obs?.status) monitorMessage += " " + monitor.obs.status;
+    else if (!monitor.obs?.configured)
+      monitorMessage += useCable
+        ? " Configure the OBS music source in Connections to stop its duplicate monitoring."
+        : " If OBS also monitors music, configure its source in Connections.";
+  } else if (state.discordMonitor !== "normal" && state.discordMonitor) {
+    monitorMessage = monitor?.requested
+      ? "Waiting for Discord audio; normal monitoring remains active."
+      : "Normal monitoring until you join the bot's channel.";
+    if (monitor?.obs?.error) monitorMessage += " " + monitor.obs.error;
+  }
+  if (state.discordMonitor === "normal" && monitor?.obs?.error)
+    monitorMessage += " " + monitor.obs.error;
+  if (monitorStatus.textContent !== monitorMessage)
+    monitorStatus.textContent = monitorMessage;
+  button.disabled =
+    useCable ||
+    (!muted &&
+      (!listening || !supported || Boolean(state.current && !audioNormalizer)));
+  button.setAttribute("aria-pressed", String(Boolean(muted)));
+  button.textContent = muted ? "Unmute Player" : "Mute Player";
+  copyAudio.disabled = !state.obsAudioPublisher;
+  status.hidden = !state.obsAudioPublisher && !useCable;
+  let message;
+  if (useCable)
+    message =
+      "Send the player’s Windows output to the virtual cable and listen through your monitored OBS source.";
+  else if (!supported)
+    message =
+      "Use the Windows virtual audio cable route in Playback settings to listen to this source through OBS.";
+  else if (muted)
+    message = listening
+      ? "Player speakers muted. OBS audio feed connected."
+      : "Player speakers muted. Waiting for OBS audio feed.";
+  else if (failed)
+    message = "OBS stream audio could not start. Player audio is still on.";
+  else if (listening)
+    message = "OBS audio feed connected. Mute Player to listen through OBS.";
+  else
+    message =
+      "Add the OBS Stream Audio Browser Source and play a supported track to enable Mute Player.";
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function renderQueue() {
@@ -473,7 +608,14 @@ function setVolume(value) {
   if (audioNormalizer) audioNormalizer.volume(value / 100);
   else audio.volume = value / 100;
   outgoingAudio?.normalizer.volume(value / 100);
-  audio.muted = false;
+  if (!normalizers.get(audio))
+    audio.muted = Boolean(
+      state?.discordVoice?.configured &&
+      state.discordMonitoring?.active &&
+      !state.useVirtualCable &&
+      state.current &&
+      supportsStreamAudio(state.current),
+    );
   if (active?.ready) send("volume", { value });
 }
 
@@ -492,13 +634,34 @@ async function playAudio(loading, url) {
   if (active !== loading) return;
   if (!audioNormalizer && typeof AudioContext === "function") {
     try {
-      audioContext ??= new AudioContext();
+      const canStream =
+        state.obsAudioPublisher && typeof AudioWorkletNode === "function";
+      audioContext ??= new AudioContext(
+        canStream ? { sampleRate: 48000 } : undefined,
+      );
+      if (
+        !streamOutput &&
+        !state.useVirtualCable &&
+        typeof createStreamAudioOutput === "function"
+      ) {
+        try {
+          streamOutput = createStreamAudioOutput(
+            audioContext,
+            canStream ? state.obsAudioPublisher : undefined,
+            renderHostMonitor,
+          );
+        } catch (error) {
+          console.warn("Could not connect OBS stream audio:", error.name);
+        }
+      }
       audioNormalizer = createVolumeNormalizer(
         audio,
         audioContext,
         Number($("volume").value) / 100,
+        streamOutput,
       );
       normalizers.set(audio, audioNormalizer);
+      audio.muted = false;
       audio.volume = 1;
       audio.classList.add("normalized-output");
     } catch (error) {
@@ -540,6 +703,8 @@ function loadCurrent(blend = false) {
   releasePlayer(blend);
   const entry = state.current;
   if (!entry) return setPhase("Ready");
+  if (!supportsStreamAudio(entry) && streamOutput?.state().muted)
+    streamOutput.mute(false);
   if (entry.track.provider === "apple-music") {
     setPhase("Finding a Version");
     songs
@@ -648,6 +813,13 @@ function applyState(next) {
   if (previous?.volume !== next.volume) {
     $("volume").value = next.volume;
     setVolume(next.volume);
+  }
+  if (previous?.discordMonitor !== next.discordMonitor || !previous)
+    $("discord-monitor").value = next.discordMonitor ?? "normal";
+  if (previous?.discordVolume !== next.discordVolume || !previous) {
+    const trim = next.discordVolume ?? 75;
+    $("discord-volume").value = trim;
+    $("discord-volume-value").value = `${trim}%`;
   }
   if (previous?.normalizeVolume !== next.normalizeVolume && active?.audioUrl) {
     audioNormalizer?.start(next.normalizeVolume !== false);
@@ -787,7 +959,13 @@ function playbackEvent(type, error) {
     setPhase("Playing");
     startAudioBlend();
     if (active) {
-      songs.playbackStarted(active.id, active.track.url).catch(() => {});
+      const elapsed =
+        active.audioUrl && audio.currentSrc === active.audioUrl
+          ? audio.currentTime
+          : active.telemetry?.elapsed;
+      songs
+        .playbackStarted(active.id, active.track.url, elapsed)
+        .catch(() => {});
       reportOverlayTelemetry();
       if (state.overlayAvailable && telemetryTimer === undefined)
         startOverlayTelemetry();
@@ -840,6 +1018,8 @@ window.addEventListener("message", ({ source, origin, data }) => {
     active.telemetry = { elapsed, duration, artwork, waveformUrl };
   }
 });
+
+window.addEventListener("pagehide", () => streamOutput?.stop(), { once: true });
 
 for (const deck of decks) {
   for (const [event, type] of [
@@ -923,8 +1103,37 @@ $("copy-obs-overlay").addEventListener("click", () =>
     $("obs-overlay-status").textContent = "Overlay URL copied.";
   }),
 );
-$("volume").addEventListener("input", (event) =>
-  setVolume(Number(event.target.value)),
+$("volume").addEventListener("input", (event) => {
+  const value = Number(event.target.value);
+  setVolume(value);
+  songs.previewDiscordGain(value, undefined).catch(() => {});
+});
+$("discord-monitor").addEventListener("change", (event) => {
+  if (state?.discordVoice?.configured)
+    action(() => songs.discordMonitor(event.target.value));
+});
+$("discord-volume").addEventListener("input", (event) => {
+  if (!state?.discordVoice?.configured) return;
+  const value = Number(event.target.value);
+  $("discord-volume-value").value = `${value}%`;
+  songs.previewDiscordGain(undefined, value).catch(() => {});
+});
+$("discord-volume").addEventListener("change", (event) => {
+  if (state?.discordVoice?.configured)
+    action(() => songs.discordVolume(Number(event.target.value)));
+});
+$("mute-host").addEventListener("click", () => {
+  if (!$("mute-host").disabled && streamOutput)
+    streamOutput.mute(!streamOutput.state().muted);
+});
+$("open-audio-mixer").addEventListener("click", () =>
+  action(() => songs.openWindowsVolumeMixer()),
+);
+$("copy-obs-audio").addEventListener("click", () =>
+  action(async () => {
+    await songs.copyObsAudioUrl();
+    $("obs-overlay-status").textContent = "OBS Stream Audio URL copied.";
+  }),
 );
 $("volume").addEventListener("change", (event) =>
   action(() => songs.volume(Number(event.target.value))),
@@ -990,15 +1199,53 @@ $("add").addEventListener("submit", (event) => {
 $("request-service").addEventListener("change", () => {
   render();
 });
+for (const service of Object.keys(chatServiceNames)) {
+  const perform = async (task) => {
+    if (serviceBusy.has(service)) return;
+    serviceBusy.add(service);
+    serviceErrors.delete(service);
+    render();
+    try {
+      await task();
+    } catch (error) {
+      serviceErrors.set(service, error.message);
+    } finally {
+      serviceBusy.delete(service);
+      render();
+    }
+  };
+  $(service + "-connection-toggle").addEventListener("click", () => {
+    const connection = state?.serviceConnections?.[service];
+    if (!connection?.configured) return;
+    void perform(() =>
+      songs.setServiceConnection(service, !connection.enabled),
+    );
+  });
+  $(service + "-connection-retry").addEventListener("click", () => {
+    if (state?.serviceConnections?.[service]?.enabled)
+      void perform(() => songs.reconnectChat(service));
+  });
+}
+
 function spotifyAction(task) {
   if (spotifyBusy) return;
   spotifyBusy = true;
+  spotifyError = "";
   render();
-  action(task).finally(() => {
-    spotifyBusy = false;
-    render();
-  });
+  Promise.resolve()
+    .then(task)
+    .catch((error) => {
+      spotifyError = error.message;
+      notice(error.message);
+    })
+    .finally(() => {
+      spotifyBusy = false;
+      render();
+    });
 }
+$("spotify-forget").addEventListener("click", () =>
+  spotifyAction(() => songs.forgetSpotify()),
+);
 $("spotify-connect").addEventListener("click", () =>
   spotifyAction(async () => {
     const message = $("spotify-connection-message");

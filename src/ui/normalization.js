@@ -1,6 +1,6 @@
 "use strict";
 
-function createVolumeNormalizer(audio, context, volume) {
+function createVolumeNormalizer(audio, context, volume, streamOutput) {
   const gain = context.createGain();
   const limiter = context.createDynamicsCompressor();
   const master = context.createGain();
@@ -24,12 +24,9 @@ function createVolumeNormalizer(audio, context, volume) {
   limiter.ratio.value = 20;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
-  gain
-    .connect(limiter)
-    .connect(master)
-    .connect(mix)
-    .connect(output)
-    .connect(context.destination);
+  gain.connect(limiter).connect(master).connect(mix).connect(output);
+  output.connect(streamOutput?.host ?? context.destination);
+  if (streamOutput) output.connect(streamOutput.stream);
   for (const [index, meter] of meters.entries()) {
     meter.fftSize = samples.length;
     splitter.connect(meter, index);

@@ -49,6 +49,68 @@ test("fresh settings start with defaults and require no credential store access"
   assert.equal((await open()).view().savedCredentials.YOUTUBE_API_KEY, false);
 });
 
+test("saved fallback playlists migrate, switch, and round-trip in settings backups", async (t) => {
+  const { open, file } = await fixture(t);
+  const youtube = "https://www.youtube.com/playlist?list=PLabcdefghijk";
+  const spotify = "https://open.spotify.com/playlist/0123456789abcdefghijkl";
+  await writeFile(
+    file("settings.json"),
+    JSON.stringify({
+      version: 1,
+      settings: {
+        FALLBACK_PLAYLIST_URL: youtube + "&si=old",
+        FALLBACK_PLAYLIST_SHUFFLE: "on",
+      },
+      encryptedCredentials: "",
+    }),
+  );
+  const settings = await open();
+  assert.deepEqual(settings.runtime().FALLBACK_PLAYLISTS, [
+    { name: "", url: youtube },
+  ]);
+  assert.equal(settings.runtime().FALLBACK_PLAYLIST_URL, youtube);
+  assert.equal(settings.runtime().FALLBACK_PLAYLIST_SHUFFLE, "on");
+
+  const playlists = [
+    { name: "YouTube", url: youtube },
+    { name: "Spotify", url: spotify },
+  ];
+  await settings.save({
+    settings: {
+      FALLBACK_PLAYLISTS: playlists,
+      FALLBACK_PLAYLIST_URL: spotify + "?si=tracking",
+    },
+  });
+  const reopened = await open();
+  assert.deepEqual(reopened.runtime().FALLBACK_PLAYLISTS, playlists);
+  assert.equal(reopened.runtime().FALLBACK_PLAYLIST_URL, spotify);
+
+  const backup = file("backup.json");
+  await reopened.exportFile(backup, false);
+  const restored = await open("restored.json");
+  await restored.importFile(backup);
+  assert.deepEqual(restored.runtime().FALLBACK_PLAYLISTS, playlists);
+  assert.equal(restored.runtime().FALLBACK_PLAYLIST_URL, spotify);
+
+  await assert.rejects(
+    restored.save({
+      settings: {
+        FALLBACK_PLAYLISTS: [
+          ...playlists,
+          { name: "Duplicate", url: spotify + "?si=duplicate" },
+        ],
+      },
+    }),
+    /only once/,
+  );
+  await restored.save({ settings: { FALLBACK_PLAYLIST_URL: "" } });
+  assert.equal(restored.runtime().FALLBACK_PLAYLIST_URL, "");
+  assert.deepEqual(restored.runtime().FALLBACK_PLAYLISTS, playlists);
+  await restored.save({ settings: { FALLBACK_PLAYLIST_URL: spotify } });
+  await restored.save({ settings: { FALLBACK_PLAYLISTS: [playlists[0]] } });
+  assert.equal(restored.runtime().FALLBACK_PLAYLIST_URL, "");
+});
+
 test("request preferences persist with a multiline artist blocklist", async (t) => {
   const { open } = await fixture(t);
   const settings = await open();
@@ -343,4 +405,69 @@ test("round-trips settings, preserves omitted credentials, and rejects invalid i
     target.exportFile(file("target.json"), true),
     /separate JSON file/,
   );
+});
+
+test("Discord monitoring settings persist while OBS password remains protected", async (t) => {
+  const { open, file } = await fixture(t);
+  const settings = await open();
+  await settings.save({
+    settings: {
+      DISCORD_MONITOR_USER_ID: "123456789012345678",
+      DISCORD_MONITOR_OBS_INPUT: "Music",
+      DISCORD_MONITOR_OBS_PORT: 4455,
+    },
+    credentials: { DISCORD_MONITOR_OBS_PASSWORD: "private-obs-password" },
+  });
+  const reopened = await open();
+  assert.equal(
+    reopened.runtime().DISCORD_MONITOR_USER_ID,
+    "123456789012345678",
+  );
+  assert.equal(reopened.runtime().DISCORD_MONITOR_OBS_INPUT, "Music");
+  assert.equal(
+    reopened.runtime().DISCORD_MONITOR_OBS_PASSWORD,
+    "private-obs-password",
+  );
+  assert.equal(
+    reopened.view().savedCredentials.DISCORD_MONITOR_OBS_PASSWORD,
+    true,
+  );
+  assert.doesNotMatch(
+    await readFile(file("settings.json"), "utf8"),
+    /private-obs-password/,
+  );
+  await assert.rejects(
+    reopened.save({ settings: { DISCORD_MONITOR_USER_ID: "bad" } }),
+    /Discord user ID/,
+  );
+});
+
+test("service enable flags persist independently of saved credentials", async (t) => {
+  const { open } = await fixture(t);
+  const settings = await open();
+  const flags = {
+    TWITCH_CONNECTION_ENABLED: "off",
+    DISCORD_CONNECTION_ENABLED: "off",
+    YOUTUBE_CHAT_CONNECTION_ENABLED: "off",
+    SPOTIFY_CONNECTION_ENABLED: "off",
+  };
+  for (const key of Object.keys(flags))
+    assert.equal(settings.runtime()[key], "on");
+  const credentials = {
+    TWITCH_OAUTH_TOKEN: "test-token",
+    DISCORD_BOT_TOKEN: "bot-token",
+    YOUTUBE_API_KEY: "sample-key",
+  };
+  await settings.save({ settings: flags, credentials });
+  const reopened = await open();
+  for (const [key, value] of Object.entries({ ...flags, ...credentials }))
+    assert.equal(reopened.runtime()[key], value);
+  await reopened.save({
+    settings: { DISCORD_CONNECTION_ENABLED: "on", QUEUE_LIMIT: 20 },
+  });
+  const resumed = (await open()).runtime();
+  assert.equal(resumed.DISCORD_CONNECTION_ENABLED, "on");
+  assert.equal(resumed.TWITCH_CONNECTION_ENABLED, "off");
+  for (const [key, value] of Object.entries(credentials))
+    assert.equal(resumed[key], value);
 });

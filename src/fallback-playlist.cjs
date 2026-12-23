@@ -1,4 +1,5 @@
 const { catalogQuery, rankCatalogMatches } = require("./spotify-match.cjs");
+const maxFallbackPlaylistEntries = 500;
 
 function parsePlaylist(input) {
   let url;
@@ -38,9 +39,7 @@ function parsePlaylist(input) {
       };
     }
   }
-  throw new Error(
-    "Enter a Spotify or YouTube playlist link, or leave it blank to disable fallback playback.",
-  );
+  throw new Error("Enter a valid Spotify or YouTube playlist link.");
 }
 
 function createFallbackPlaylist({
@@ -93,7 +92,11 @@ function createFallbackPlaylist({
       const { id, provider } = selected;
       const catalog = provider === "spotify" ? spotify : youtube;
       if (!selected.tracks) {
-        selected.tracks = [...(await catalog.readPlaylist(id, 200))];
+        const tracks = await catalog.readPlaylist(
+          id,
+          maxFallbackPlaylistEntries,
+        );
+        selected.tracks = tracks.slice(0, maxFallbackPlaylistEntries);
         if (selected.shuffle) {
           for (let index = selected.tracks.length - 1; index > 0; index--) {
             const other = Math.floor(random() * (index + 1));
@@ -189,4 +192,8 @@ function createFallbackPlaylist({
   };
 }
 
-module.exports = { parsePlaylist, createFallbackPlaylist };
+module.exports = {
+  parsePlaylist,
+  createFallbackPlaylist,
+  maxFallbackPlaylistEntries,
+};

@@ -54,7 +54,9 @@
       playerState?.spotifyConnected && view?.spotifyReady
         ? "Connected"
         : view?.spotifyReady
-          ? "Ready to connect"
+          ? playerState?.spotifySessionSaved
+            ? "Disconnected (sign-in saved)"
+            : "Ready to connect"
           : view?.settings.SPOTIFY_CLIENT_ID
             ? "Restart to apply Client ID"
             : "Client ID needed";
@@ -81,7 +83,9 @@
       }[service];
       button.textContent = connection?.endsWith("token needed")
         ? `Set Up ${name}`
-        : `Retry ${name}`;
+        : playerState?.serviceConnections?.[service]?.enabled === false
+          ? `Connect ${name}`
+          : `Retry ${name}`;
     }
   }
 
@@ -222,7 +226,11 @@
     if (connect.disabled) return;
     connecting = true;
     errorNotice.hidden = true;
-    feedback("Complete Spotify sign-in in your browser.");
+    feedback(
+      playerState?.spotifySessionSaved
+        ? "Restoring saved Spotify sign-in..."
+        : "Complete Spotify sign-in in your browser.",
+    );
     render();
     try {
       await songs.connectSpotify();

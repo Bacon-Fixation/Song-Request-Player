@@ -1,5 +1,6 @@
 const { discardBody } = require("./http-response.cjs");
 const { parseTrack } = require("./links.cjs");
+const { maxFallbackPlaylistEntries } = require("./fallback-playlist.cjs");
 const videoId = /^[\w-]{11}$/;
 const musicCategory = "10";
 const missingMusicKey =
@@ -407,7 +408,8 @@ function createYouTube({
     try {
       const client = await getInnertube();
       let page = await client.getPlaylist(id);
-      for (let index = 0; index < 4; index++) {
+      const maxPages = Math.max(4, Math.ceil(limit / 25));
+      for (let index = 0; index < maxPages; index++) {
         for (const video of page.items ?? []) {
           const id = [
             video.video_id,
@@ -426,7 +428,7 @@ function createYouTube({
           items.push({ id, title, channel: video.author?.name });
           if (items.length === limit) return items;
         }
-        if (!page.has_continuation || index === 3) break;
+        if (!page.has_continuation || index + 1 === maxPages) break;
         try {
           page = await page.getContinuation();
         } catch (error) {
@@ -526,11 +528,11 @@ function createYouTube({
     return accepted;
   }
 
-  async function readPlaylist(id, limit = 200) {
+  async function readPlaylist(id, limit = maxFallbackPlaylistEntries) {
     const items = listPlaylistWithYtDlp
       ? await ytDlpPlaylist(id, limit)
       : await readYouTubePlaylist(id, limit);
-    return items.map((item) => {
+    return items.slice(0, limit).map((item) => {
       const track = parseTrack("https://youtu.be/" + item.id);
       return {
         ...track,

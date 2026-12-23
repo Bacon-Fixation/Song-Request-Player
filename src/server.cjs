@@ -114,7 +114,13 @@ async function serve(
   assets,
   policy,
   getAudio = () => null,
-  { port = 0, prefix = `/${randomUUID()}/`, getNowPlaying, getSongQueue } = {},
+  {
+    port = 0,
+    prefix = `/${randomUUID()}/`,
+    getNowPlaying,
+    getSongQueue,
+    upgrade,
+  } = {},
 ) {
   const getHost = () => `127.0.0.1:${server.address().port}`;
   const server = http.createServer(
@@ -128,6 +134,11 @@ async function serve(
       getSongQueue,
     ),
   );
+  if (upgrade) {
+    server.on("upgrade", (request, socket, head) =>
+      upgrade(request, socket, head, "http://" + getHost()),
+    );
+  }
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);

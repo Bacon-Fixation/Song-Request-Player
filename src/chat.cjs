@@ -1,3 +1,7 @@
+const {
+  connectionFlags,
+  connectionEnabled,
+} = require("./service-connections.cjs");
 const { discardBody } = require("./http-response.cjs");
 const { addAbortListener } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
@@ -190,6 +194,26 @@ function connectTwitch(
 
   const type = "channel.chat.message";
   const fetcher = fetch;
+  let statusRevision = 0;
+
+  async function lookupDisplayName(userId, headers, signal) {
+    try {
+      const url = new URL("https://api.twitch.tv/helix/users");
+      url.searchParams.set("id", userId);
+      const profile = await fetcher(url, {
+        headers,
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(2500)]),
+      });
+      if (profile.ok) {
+        const { data } = await profile.json();
+        return data?.find((user) => user.id === userId)?.display_name;
+      }
+      await discardBody(profile);
+    } catch {
+      // The login from token validation remains available if the profile lookup fails.
+    }
+  }
 
   async function authorize(signal) {
     const response = await fetcher("https://id.twitch.tv/oauth2/validate", {
@@ -243,6 +267,10 @@ function connectTwitch(
     return {
       headers,
       condition: { broadcaster_user_id: broadcasterId, user_id: data.user_id },
+      identity: {
+        username,
+        displayName: lookupDisplayName(data.user_id, headers, signal),
+      },
     };
   }
 
@@ -251,7 +279,21 @@ function connectTwitch(
     type,
     label: "chat",
     ready: "Connected",
-    status,
+    status(value, identity) {
+      const revision = ++statusRevision;
+      status(value, identity && { displayName: identity.username });
+      if (identity) {
+        void identity.displayName.then((displayName) => {
+          if (
+            displayName &&
+            displayName !== identity.username &&
+            revision === statusRevision
+          ) {
+            status(value, { displayName });
+          }
+        });
+      }
+    },
     authorize,
     fetcher,
     async onEvent(event, auth, signal) {
@@ -341,7 +383,10 @@ function connectTwitch(
       }
     },
   });
-  return stop;
+  return () => {
+    statusRevision++;
+    stop();
+  };
 }
 
 function connectDiscord(
@@ -352,6 +397,9 @@ function connectDiscord(
   registration = { pending: Promise.resolve() },
   permissions = env,
   watchConversion,
+  onClient = () => {},
+  onVoiceChannelChange = () => {},
+  onMemberVoiceChange = () => {},
 ) {
   const token = env.DISCORD_BOT_TOKEN?.trim();
   const guild = env.DISCORD_GUILD_ID?.trim();
@@ -393,7 +441,9 @@ function connectDiscord(
     ApplicationCommandOptionType,
     PermissionFlagsBits,
   } = require("discord.js");
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+  });
   const enabled = enabledRequestServices(env);
   const requestDefinition = {
     name: requestCommand,
@@ -440,8 +490,45 @@ function connectDiscord(
   let stopped = false;
   let registered = false;
   let intake = new AbortController();
+  let connectionRevision = 0;
   const availableCommands = new Set();
   status("Connecting");
+
+  function reportConnection() {
+    const revision = ++connectionRevision;
+    const server = client.guilds.cache.get(guild);
+    const room = channel ? server?.channels.cache.get(channel) : undefined;
+    const identity = (server, room) => ({
+      displayName:
+        server?.members.me?.displayName ||
+        client.user?.displayName ||
+        client.user?.username,
+      guildName: server?.name,
+      channelName: room?.guildId === guild ? room.name : undefined,
+      channelRestricted: Boolean(channel),
+    });
+    status("Connected", identity(server, room));
+    if (server && (!channel || room)) return;
+
+    async function resolveNames() {
+      const resolvedServer = server ?? (await client.guilds.fetch(guild));
+      const resolvedRoom = channel
+        ? (room ??
+          (await resolvedServer.channels.fetch(channel).catch(() => null)))
+        : undefined;
+      if (!stopped && client.isReady() && revision === connectionRevision) {
+        status("Connected", identity(resolvedServer, resolvedRoom));
+      }
+    }
+
+    void resolveNames().catch(() => {});
+  }
+
+  function reportInterruption(message) {
+    connectionRevision++;
+    status(message);
+  }
+
   async function registerCommands() {
     if (stopped) return;
     try {
@@ -550,7 +637,7 @@ function connectDiscord(
         availableCommands.add(body.name);
       }
       registered = true;
-      if (!stopped && client.isReady()) status("Connected");
+      if (!stopped && client.isReady()) reportConnection();
     } catch (error) {
       if (!stopped)
         status(
@@ -561,18 +648,29 @@ function connectDiscord(
     }
   }
   client.once(Events.ClientReady, () => {
+    if (stopped) return;
+    onClient(client);
     registration.pending = registration.pending.then(registerCommands);
+  });
+  client.on(Events.VoiceStateUpdate, (previous, next) => {
+    if (next.guild.id !== guild || previous.channelId === next.channelId)
+      return;
+    if (next.id === client.user?.id) onVoiceChannelChange(next.channelId);
+    else onMemberVoiceChange(next.id);
   });
   client.on(Events.ShardReconnecting, () => {
     intake.abort();
-    status("Reconnecting");
+    reportInterruption("Reconnecting");
   });
   client.on(Events.ShardResume, () => {
     if (intake.signal.aborted) intake = new AbortController();
-    status(registered ? "Connected" : "Commands unavailable");
+    if (registered) reportConnection();
+    else status("Commands unavailable");
   });
-  client.on(Events.ShardError, () => status("Connection interrupted"));
-  client.on(Events.Error, () => status("Connection interrupted"));
+  client.on(Events.ShardError, () =>
+    reportInterruption("Connection interrupted"),
+  );
+  client.on(Events.Error, () => reportInterruption("Connection interrupted"));
   client.on(Events.InteractionCreate, async (interaction) => {
     const { signal } = intake;
     if (
@@ -670,6 +768,7 @@ function connectDiscord(
   });
   return () => {
     stopped = true;
+    onClient(undefined);
     intake.abort();
     client
       .destroy()
@@ -677,7 +776,15 @@ function connectDiscord(
   };
 }
 
-function createChatConnections(queue, requests, status, permissions) {
+function createChatConnections(
+  queue,
+  requests,
+  status,
+  permissions,
+  onVoiceChannelChange,
+  onMemberVoiceChange,
+) {
+  let discordClient;
   const registration = { pending: Promise.resolve() };
   const conversions = new Map();
   const seenRedemptions = new Set();
@@ -822,6 +929,12 @@ function createChatConnections(queue, requests, status, permissions) {
           registration,
           permissions,
           watchConversion,
+          (client) => {
+            discordClient = client;
+            if (!client) onVoiceChannelChange?.(undefined);
+          },
+          onVoiceChannelChange,
+          onMemberVoiceChange,
         ),
       keys: [
         "DISCORD_BOT_TOKEN",
@@ -851,15 +964,21 @@ function createChatConnections(queue, requests, status, permissions) {
   function apply(active, saved, retry) {
     const previous = active && { ...active };
     for (const [name, platform] of Object.entries(platforms)) {
+      const flag = connectionFlags[name === "twitchRewards" ? "twitch" : name];
+      const keys = [...platform.keys, flag];
       if (
         active &&
         name !== retry &&
-        !platform.keys.some((key) => previous[key] !== saved[key])
+        !keys.some((key) => previous[key] !== saved[key])
       )
         continue;
       stop(platform);
       if (active) {
-        for (const key of platform.keys) active[key] = saved[key];
+        for (const key of keys) active[key] = saved[key];
+      }
+      if (!connectionEnabled(saved, name)) {
+        status(name, "Disconnected (settings saved)");
+        continue;
       }
       const attempt = {};
       platform.attempt = attempt;
@@ -867,8 +986,8 @@ function createChatConnections(queue, requests, status, permissions) {
         platform.stop = platform.connect(
           saved,
           queue,
-          (value) => {
-            if (platform.attempt === attempt) status(name, value);
+          (value, identity) => {
+            if (platform.attempt === attempt) status(name, value, identity);
           },
           requests,
         );
@@ -891,6 +1010,35 @@ function createChatConnections(queue, requests, status, permissions) {
   return {
     apply,
     queueChanged,
+    memberInVoiceChannel(guildId, channelId, userId) {
+      if (!userId || !channelId || !discordClient?.isReady()) return false;
+      const guild = discordClient.guilds.cache?.get(guildId);
+      return guild?.voiceStates?.cache?.get(userId)?.channelId === channelId;
+    },
+    async voiceChannel(guildId, channelId) {
+      const client = discordClient;
+      if (!client?.isReady())
+        throw new Error("Connect the Discord bot before joining voice.");
+      const server = await client.guilds.fetch(guildId);
+      const channel = await server.channels.fetch(channelId).catch(() => null);
+      if (discordClient !== client || !client.isReady()) {
+        throw new Error(
+          "The Discord bot connection changed. Try joining again.",
+        );
+      }
+      if (
+        channel?.type !== require("discord.js").ChannelType.GuildVoice ||
+        channel.guildId !== guildId
+      ) {
+        throw new Error("Choose a voice channel in the saved Discord server.");
+      }
+      if (!channel.joinable || !channel.speakable) {
+        throw new Error(
+          "Allow the bot to connect and speak in this voice channel.",
+        );
+      }
+      return channel;
+    },
     close() {
       for (const id of conversions.keys()) forgetConversion(id);
       Object.values(platforms).forEach(stop);

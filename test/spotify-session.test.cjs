@@ -62,3 +62,60 @@ test("Spotify restores a saved refresh token, persists rotation, and forgets it 
   await reopened.disconnect();
   assert.equal(await store.load(), undefined);
 });
+
+test("Spotify pauses without clearing authorization and resumes without OAuth", async () => {
+  let saved = "refresh-original";
+  let requests = 0;
+  let clears = 0;
+  const sessionStore = {
+    save: async (value) => {
+      saved = value;
+    },
+    clear: async () => {
+      saved = undefined;
+      ++clears;
+    },
+  };
+  const options = {
+    clientId: "client",
+    sessionStore,
+    initiallyEnabled: false,
+    savedRefreshToken: saved,
+    fetcher: async (url) => {
+      ++requests;
+      return url.includes("/api/token")
+        ? Response.json({
+            access_token: "access",
+            expires_in: 3600,
+            refresh_token: "refresh-rotated",
+          })
+        : Response.json({ tracks: { items: [] } });
+    },
+    openBrowser: () => assert.fail("Saved sign-in must not request OAuth"),
+  };
+  const spotify = createSpotify(options);
+  assert.equal(spotify.connected(), false);
+  assert.equal(spotify.hasSession(), true);
+  await assert.rejects(spotify.search("paused"), /Connect Spotify/);
+  assert.equal(requests, 0);
+  await spotify.resume();
+  assert.equal(spotify.connected(), true);
+  await spotify.search("active");
+  assert.equal(requests, 2);
+  spotify.pause();
+  assert.equal(spotify.connected(), false);
+  assert.equal(spotify.hasSession(), true);
+  assert.equal(saved, "refresh-rotated");
+  await assert.rejects(spotify.search("paused again"), /Connect Spotify/);
+  assert.equal(requests, 2);
+  await spotify.resume();
+  assert.equal(requests, 2);
+  spotify.close();
+  const reopened = createSpotify({ ...options, savedRefreshToken: saved });
+  assert.equal(reopened.connected(), false);
+  assert.equal(reopened.hasSession(), true);
+  await reopened.resume();
+  assert.equal(requests, 3);
+  assert.equal(clears, 0);
+  reopened.close();
+});

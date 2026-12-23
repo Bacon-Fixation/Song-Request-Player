@@ -1,4 +1,9 @@
 const {
+  connectionFlags,
+  connectionEnabled,
+  connectionConfigured,
+} = require("./service-connections.cjs");
+const {
   app,
   BrowserWindow,
   clipboard,
@@ -23,6 +28,12 @@ const { RequestQueue } = require("./queue.cjs");
 const { saveQueueFile, readQueueFile } = require("./queue-backup.cjs");
 const { listTwitchRewards } = require("./twitch-rewards.cjs");
 const { createChatConnections } = require("./chat.cjs");
+const {
+  createDiscordVoice,
+  discordVoiceConfigured,
+} = require("./discord-voice.cjs");
+const { createDiscordObsMonitor } = require("./discord-obs-monitor.cjs");
+const { createObsAudioRelay, readKey } = require("./obs-audio-relay.cjs");
 const { createYouTube } = require("./youtube.cjs");
 const { createRequests, enabledRequestServices } = require("./requests.cjs");
 const { requestDefaults } = require("./track-policy.cjs");
@@ -66,6 +77,7 @@ const helpLinks = {
   discord: "https://discord.com/developers/applications",
   twitch: "https://dev.twitch.tv/console/apps",
   "twitch-cli": "https://dev.twitch.tv/docs/cli/",
+  "twitch-token-generator": "https://twitchtokengenerator.com/",
   google: "https://console.cloud.google.com/",
   obs: "https://obsproject.com/kb/application-audio-capture-guide",
 };
@@ -78,6 +90,7 @@ app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const services = [];
 let window;
 let closeYouTubeAudio;
+let closeDiscordObsMonitor;
 let quitting = false;
 
 const alternateProfileFlag = "--song-player-recover-local-profile";
@@ -161,6 +174,7 @@ async function start() {
     const saved = settings.runtime();
     return {
       ...settings.view(),
+      discordVoiceConfigured: discordVoiceConfigured(saved),
       restartRequired:
         JSON.stringify(saved) !==
         JSON.stringify({ ...config, YOUTUBE_API_KEY: youtubeSearchKey }),
@@ -212,12 +226,14 @@ async function start() {
   const spotify = createSpotify({
     sessionStore: spotifySession,
     savedRefreshToken: await spotifySession.load(),
+    initiallyEnabled: connectionEnabled(config, "spotify"),
     clientId: config.SPOTIFY_CLIENT_ID,
     openBrowser: (url) => shell.openExternal(url),
   });
   services.push(spotify.close);
   const requests = createRequests(queue, youtube, spotify, config);
   let exportingSpotify = false;
+  let spotifyChanging = false;
 
   const commonPolicy =
     "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; style-src 'self'";
@@ -249,13 +265,15 @@ async function start() {
       "index.html": "index.html",
       "app.js": "app.js",
       "normalization.js": "normalization.js",
+      "stream-audio.js": "stream-audio.js",
+      "stream-audio-worklet.js": "stream-audio-worklet.js",
       "app.css": "app.css",
       "settings.js": "settings.js",
       "help.js": "help.js",
       "header-badge.png": "header-badge.png",
     },
     () =>
-      `${commonPolicy}; frame-ancestors 'none'; script-src 'self'; media-src 'self'; img-src 'self' ${cspAvatarHosts}; frame-src ${provider.origin}`,
+      `${commonPolicy}; frame-ancestors 'none'; script-src 'self'; media-src 'self'; img-src 'self' ${cspAvatarHosts}; frame-src ${provider.origin}; connect-src ws://127.0.0.1:${overlayPort}`,
     (id) => {
       const entry = queue.state.current;
       for (const candidate of [entry, outgoingAudio]) {
@@ -274,6 +292,18 @@ async function start() {
   let autoplayRequestId;
   let overlay;
   let overlayError = "";
+  let audioRelay;
+  const useVirtualCable = config.HOST_MONITOR_MODE === "obs";
+  try {
+    if (!useVirtualCable) {
+      audioRelay = createObsAudioRelay(await readKey(dataDir), ui.origin);
+    }
+  } catch (error) {
+    console.warn(
+      "Could not initialize OBS stream audio:",
+      error.code || error.name,
+    );
+  }
   const avatarFor = createRequesterAvatarLookup(
     () => config.TWITCH_OAUTH_TOKEN,
   );
@@ -294,9 +324,11 @@ async function start() {
       () => config,
       overlayPort,
       () => queue.state.pending,
+      audioRelay,
     );
     services.push(overlay.close);
   } catch (error) {
+    audioRelay?.close();
     overlayError =
       error.code === "EADDRINUSE"
         ? `OBS overlay port ${overlayPort} is in use. Free the port and restart the player.`
@@ -308,6 +340,52 @@ async function start() {
     discord: "Disabled",
     youtube: "Disabled",
   };
+  const chatIdentities = {};
+  const voice = createDiscordVoice({
+    initialVolume: queue.state.volume,
+    initialTrim: queue.state.discordVolume,
+    captureDevice: useVirtualCable
+      ? config.DISCORD_VOICE_CAPTURE_DEVICE
+      : undefined,
+    getChannel: () =>
+      chat.voiceChannel(
+        config.DISCORD_GUILD_ID,
+        config.DISCORD_VOICE_CHANNEL_ID,
+      ),
+    async resolveAudio(entry) {
+      if (entry.track.provider === "local")
+        return fileURLToPath(entry.track.url);
+      if (entry.track.provider === "youtube" && youtubeAudio) {
+        return youtubeAudio.fileFor(entry, await youtubeAudio.prepare(entry));
+      }
+    },
+    publish: () => publish(),
+  });
+  let obsMonitor;
+  function monitorState() {
+    const configured = discordVoiceConfigured(config);
+    const inChannel =
+      configured &&
+      statuses.discord === "Connected" &&
+      chat.memberInVoiceChannel(
+        config.DISCORD_GUILD_ID,
+        config.DISCORD_VOICE_CHANNEL_ID,
+        config.DISCORD_MONITOR_USER_ID,
+      );
+    const mode = queue.state.discordMonitor;
+    const requested =
+      configured && (mode === "discord" || (mode === "auto" && inChannel));
+    return {
+      requested,
+      inChannel,
+      userConfigured: Boolean(config.DISCORD_MONITOR_USER_ID),
+      active:
+        requested &&
+        statuses.discord === "Connected" &&
+        voice.view().transmitting,
+      obs: obsMonitor?.view(),
+    };
+  }
   const snapshot = () => {
     const clean = (entry) => {
       if (!entry) return null;
@@ -335,10 +413,20 @@ async function start() {
       current: clean(queue.state.current),
       pending: queue.state.pending.map(clean),
       statuses: { ...statuses },
+      chatIdentities: { ...chatIdentities },
+      discordVoice: {
+        ...voice.view(),
+        configured: discordVoiceConfigured(config),
+        available: statuses.discord === "Connected",
+      },
+      discordMonitoring: monitorState(),
       playerUrl: playerUrl.href,
       appVersion,
       overlayAvailable: Boolean(overlay),
       overlayError,
+      obsAudioPublisher: overlay?.audioPublisher,
+      useVirtualCable,
+      windowsVolumeMixer: process.platform === "win32",
       autoplayRequestId,
       fallbackPlaylist: fallback.view(),
       normalizationTarget: config.NORMALIZATION_TARGET_DB,
@@ -355,11 +443,22 @@ async function start() {
         : "",
       youtubePlayback: config.YOUTUBE_PLAYBACK,
       spotifyConnected: spotify.connected(),
+      spotifySessionSaved: spotify.hasSession(),
+      serviceConnections: Object.fromEntries(
+        Object.keys(connectionFlags).map((service) => [
+          service,
+          {
+            enabled: connectionEnabled(config, service),
+            configured: connectionConfigured(config, service),
+          },
+        ]),
+      ),
       spotifyYouTubeAuto: config.SPOTIFY_YOUTUBE_AUTO === "on",
       audioCrossfade: config.AUDIO_CROSSFADE_SECONDS,
     };
   };
   const publish = () => {
+    if (obsMonitor) obsMonitor.setDesired(monitorState().active);
     if (window && !window.isDestroyed())
       window.webContents.send("queue:state", snapshot());
   };
@@ -378,13 +477,29 @@ async function start() {
   const chat = createChatConnections(
     queue,
     requests,
-    (platform, value) => {
+    (platform, value, identity) => {
       statuses[platform] = value;
+      if (identity) chatIdentities[platform] = identity;
+      else delete chatIdentities[platform];
       publish();
     },
     config,
+    voice.channelChanged,
+    (userId) => {
+      if (userId === config.DISCORD_MONITOR_USER_ID) publish();
+    },
   );
+  if (config.DISCORD_MONITOR_OBS_INPUT) {
+    obsMonitor = createDiscordObsMonitor({
+      inputName: config.DISCORD_MONITOR_OBS_INPUT,
+      port: config.DISCORD_MONITOR_OBS_PORT,
+      password: config.DISCORD_MONITOR_OBS_PASSWORD,
+      publish,
+    });
+    closeDiscordObsMonitor = () => obsMonitor.close();
+  }
   services.push(chat.close);
+  services.push(() => voice.leave());
   let playingEntry;
   let attemptedLookahead;
   function syncYouTubeAudio() {
@@ -406,6 +521,13 @@ async function start() {
   }
   queue.onChange = (previous, added) => {
     const { current, pending } = queue.state;
+    if (
+      previous.volume !== queue.state.volume ||
+      previous.discordVolume !== queue.state.discordVolume
+    ) {
+      voice.setVolume(queue.state.volume, queue.state.discordVolume);
+    }
+    voice.trackChanged(current);
     if (current || pending[0]?.id !== autoplayRequestId)
       autoplayRequestId = undefined;
     if (
@@ -475,7 +597,13 @@ async function start() {
     }
     void fallback.fill();
     queue.limits.twitch = twitchLimits(saved);
+    if (saved.DISCORD_VOICE_CHANNEL_ID !== config.DISCORD_VOICE_CHANNEL_ID)
+      voice.leave();
+    config.DISCORD_VOICE_CHANNEL_ID = saved.DISCORD_VOICE_CHANNEL_ID;
+    config.DISCORD_MONITOR_USER_ID = saved.DISCORD_MONITOR_USER_ID;
     chat.apply(config, saved);
+    config.SPOTIFY_CONNECTION_ENABLED = saved.SPOTIFY_CONNECTION_ENABLED;
+    spotify.setEnabled(connectionEnabled(config, "spotify"));
     config.TWITCH_BROADCASTER_TRACK_LIMIT =
       saved.TWITCH_BROADCASTER_TRACK_LIMIT;
     publish();
@@ -488,6 +616,34 @@ async function start() {
         ? ui.base + "audio/" + current.id
         : current.track.url;
     if (url === currentUrl) return current;
+  }
+  async function setChatConnection(service, enabled) {
+    if (
+      !["twitch", "discord", "youtube"].includes(service) ||
+      typeof enabled !== "boolean"
+    )
+      throw new Error("Unknown chat service or connection state.");
+    if (enabled && !connectionConfigured(config, service))
+      throw new Error("Save the service connection settings first.");
+    return settingsAction(async () => {
+      await settings.save({
+        settings: { [connectionFlags[service]]: enabled ? "on" : "off" },
+      });
+      if (service === "discord" && !enabled) voice.leave();
+      chat.apply(config, settings.runtime(), service);
+      publish();
+    });
+  }
+
+  async function saveSpotifyEnabled(enabled) {
+    return settingsAction(async () => {
+      await settings.save({
+        settings: { [connectionFlags.spotify]: enabled ? "on" : "off" },
+      });
+      config.SPOTIFY_CONNECTION_ENABLED = enabled ? "on" : "off";
+      spotify.setEnabled(enabled);
+      publish();
+    });
   }
   const handlers = {
     state: snapshot,
@@ -522,7 +678,20 @@ async function start() {
     remove: (id) => queue.remove(id),
     moveUp: (id) => queue.moveUp(id),
     setRequestsOpen: (open) => queue.setRequestsOpen(open),
-    volume: (value) => queue.volume(value),
+    volume: (value) => {
+      queue.volume(value);
+      voice.setVolume(queue.state.volume, undefined);
+    },
+    discordMonitor: (value) => {
+      if (discordVoiceConfigured(config)) queue.discordMonitor(value);
+    },
+    discordVolume: (value) => {
+      if (!discordVoiceConfigured(config)) return;
+      queue.discordVolume(value);
+      voice.setVolume(undefined, queue.state.discordVolume);
+    },
+    previewDiscordGain: (value, trim) =>
+      voice.setVolume(value, discordVoiceConfigured(config) ? trim : undefined),
     normalizeVolume: (enabled) => queue.normalizeVolume(enabled),
     add: (input, service) => requests.add(input, desktopUser, service),
     saveQueue: async () => {
@@ -561,18 +730,49 @@ async function start() {
     replace: (id, input) => requests.replace(id, input),
     alternatives: (id, input, auto) => requests.alternatives(id, input, auto),
     resolveApplePlayback: requests.resolveApplePlayback,
+    setServiceConnection: setChatConnection,
     connectSpotify: async () => {
-      await spotify.connect();
-      fallback.retry();
-      void fallback.fill();
-      publish();
+      if (spotifyChanging)
+        throw new Error("Another Spotify connection action is in progress.");
+      spotifyChanging = true;
+      try {
+        await spotify.resume();
+        await saveSpotifyEnabled(true);
+        fallback.retry();
+        void fallback.fill();
+      } catch (error) {
+        spotify.setEnabled(connectionEnabled(config, "spotify"));
+        throw error;
+      } finally {
+        spotifyChanging = false;
+        publish();
+      }
     },
     disconnectSpotify: async () => {
-      if (exportingSpotify)
-        throw new Error("Wait for the playlist export to finish.");
+      if (exportingSpotify || spotifyChanging)
+        throw new Error("Wait for the current Spotify action to finish.");
+      await saveSpotifyEnabled(false);
+    },
+    forgetSpotify: async () => {
+      if (exportingSpotify || spotifyChanging)
+        throw new Error("Wait for the current Spotify action to finish.");
+      spotifyChanging = true;
       try {
+        const result = await dialog.showMessageBox(window, {
+          type: "warning",
+          title: "Forget Spotify sign-in?",
+          message: "Remove the saved Spotify authorization?",
+          detail:
+            "You will need to sign in again to use Spotify. Your Client ID and other settings will be kept.",
+          buttons: ["Cancel", "Forget sign-in"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (result.response !== 1) return;
+        await saveSpotifyEnabled(false);
         await spotify.disconnect();
       } finally {
+        spotifyChanging = false;
         publish();
       }
     },
@@ -604,17 +804,21 @@ async function start() {
         await shell.openExternal(url);
       }
     },
-    playbackStarted: (id, url) => {
+    playbackStarted: (id, url, elapsed) => {
       const current = currentPlayback(id, url);
       if (!current) return;
       overlayPlayback.start(current);
+      voice.start(current, elapsed);
       if (!youtubeAudio) return;
       playingEntry = current;
       syncYouTubeAudio();
     },
     playbackStopped: (id, url) => {
       const entry = currentPlayback(id, url);
-      if (entry) overlayPlayback.stop(entry);
+      if (entry) {
+        overlayPlayback.stop(entry);
+        voice.stop();
+      }
     },
     playbackTelemetry: (id, url, data) => {
       const entry = currentPlayback(id, url);
@@ -625,6 +829,16 @@ async function start() {
       clipboard.writeText(
         queueOverlay === true ? overlay.queueUrl : overlay.url,
       );
+    },
+    copyObsAudioUrl: () => {
+      if (!overlay?.audioUrl)
+        throw new Error(overlayError || "OBS stream audio is unavailable.");
+      clipboard.writeText(overlay.audioUrl);
+    },
+    openWindowsVolumeMixer: () => {
+      if (process.platform !== "win32")
+        throw new Error("The Windows Volume Mixer is unavailable.");
+      return shell.openExternal("ms-settings:apps-volume");
     },
     youtubeAudio: async (id) => {
       const entry = queue.state.current;
@@ -654,9 +868,32 @@ async function start() {
       return ui.base + "audio/" + audioId;
     },
     settings: settingsView,
+    joinDiscordVoice: () => {
+      if (!config.DISCORD_VOICE_CHANNEL_ID)
+        throw new Error("Save a Discord voice channel ID first.");
+      if (statuses.discord !== "Connected")
+        throw new Error("Connect the Discord bot before joining voice.");
+      if (
+        useVirtualCable &&
+        (!config.DISCORD_VOICE_CAPTURE_DEVICE || process.platform !== "win32")
+      ) {
+        throw new Error(
+          "All-modes Discord audio needs the Windows recording device in Playback settings.",
+        );
+      }
+      return voice.join();
+    },
+    leaveDiscordVoice: () => voice.leave(),
     reconnectChat: (platform) => {
       if (!Object.hasOwn(statuses, platform))
         throw new Error("Unknown chat service.");
+      if (platform === "twitchRewards" && !connectionEnabled(config, "twitch"))
+        throw new Error(
+          "Connect Twitch before retrying channel point requests.",
+        );
+      if (!connectionEnabled(config, platform))
+        return setChatConnection(platform, true);
+      if (platform === "discord") voice.leave();
       chat.apply(config, settings.runtime(), platform);
     },
     openHelpLink: (key) => {
@@ -856,6 +1093,8 @@ async function start() {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("render-process-gone", () => {
     overlayPlayback.clear();
+    voice.leave();
+    voice.stop();
   });
   await window.loadURL(page);
   void fallback.fill();
@@ -875,9 +1114,12 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     quitting = true;
     for (const stop of services.reverse()) stop();
-    if (closeYouTubeAudio) {
+    if (closeYouTubeAudio || closeDiscordObsMonitor) {
       event.preventDefault();
-      closeYouTubeAudio().finally(() => app.quit());
+      Promise.allSettled([
+        closeYouTubeAudio?.(),
+        closeDiscordObsMonitor?.(),
+      ]).finally(() => app.quit());
     }
   });
   app

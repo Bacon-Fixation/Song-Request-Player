@@ -123,19 +123,36 @@ function createSpotify({
   makeServer = createServer,
   sessionStore,
   savedRefreshToken,
+  initiallyEnabled = true,
 } = {}) {
   let token = savedRefreshToken
     ? { refresh: savedRefreshToken, expires: 0 }
     : undefined;
   let connecting;
   let refresh;
+  let sessionGeneration = 0;
+  let enabled = initiallyEnabled;
+  let activity = new AbortController();
+  if (!enabled) activity.abort();
+
+  function setEnabled(value) {
+    if (enabled === value) return;
+    enabled = value;
+    if (enabled) activity = new AbortController();
+    else {
+      activity.abort();
+      connecting?.abort();
+    }
+  }
 
   async function request(url, options) {
     try {
       return await fetcher(url, {
         ...options,
         redirect: "error",
-        signal: AbortSignal.timeout(12_000),
+        signal: options?.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(12_000)])
+          : AbortSignal.timeout(12_000),
       });
     } catch {
       throw new Error("Spotify could not be reached. Try again.");
@@ -173,7 +190,9 @@ function createSpotify({
       );
     if (connecting)
       throw new Error("Spotify sign-in is already open in your browser.");
+    setEnabled(true);
     connecting = new AbortController();
+    const generation = sessionGeneration;
     try {
       const { code, verifier, redirectUri } = await authorize(
         clientId,
@@ -194,16 +213,31 @@ function createSpotify({
             "Spotify did not return a refresh token. Connect again.",
           );
         await sessionStore.save(session.refresh);
-        connecting.signal.throwIfAborted();
       }
+      // Keep a successfully saved login even if a pause occurs during the save.
+      if (generation !== sessionGeneration)
+        throw new Error("Spotify sign-in was cleared.");
       token = session;
+      connecting.signal.throwIfAborted();
     } finally {
       connecting = undefined;
     }
   }
 
+  async function resume() {
+    const wasEnabled = enabled;
+    setEnabled(true);
+    try {
+      if (token) await accessToken();
+      else await connect();
+    } catch (error) {
+      if (!wasEnabled) setEnabled(false);
+      throw error;
+    }
+  }
+
   async function accessToken() {
-    if (!token)
+    if (!enabled || !token)
       throw new Error("Connect Spotify in Song Request Player first.");
     if (token.expires > Date.now() + 30_000) return token.access;
     if (!token.refresh)
@@ -239,14 +273,23 @@ function createSpotify({
   }
 
   async function api(path, body) {
+    const signal = activity.signal;
+    const access = await accessToken();
+    if (signal.aborted || !enabled)
+      throw new Error("Spotify is disconnected. Connect again to continue.");
     const response = await request(`https://api.spotify.com/v1/${path}`, {
       method: body ? "POST" : "GET",
       headers: {
-        Authorization: `Bearer ${await accessToken()}`,
+        Authorization: `Bearer ${access}`,
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     });
+    if (signal.aborted) {
+      await discardBody(response);
+      throw new Error("Spotify is disconnected. Connect again to continue.");
+    }
     if (response.ok) return response.json();
     await discardBody(response);
     if (response.status === 401) {
@@ -295,7 +338,7 @@ function createSpotify({
   }
 
   async function inspect(track) {
-    if (!token) return track;
+    if (!enabled || !token) return track;
     try {
       const id = new URL(track.url).pathname.split("/").at(-1);
       if (spotifyId.test(id))
@@ -368,16 +411,24 @@ function createSpotify({
 
   return {
     connect,
+    resume,
+    setEnabled,
+    pause: () => setEnabled(false),
+    hasSession: () => Boolean(token),
     search,
     inspect,
     exportPlaylist,
     readPlaylist,
-    connected: () => Boolean(token),
+    connected: () => enabled && Boolean(token),
     close: () => {
+      sessionGeneration++;
+      setEnabled(false);
       connecting?.abort();
       token = undefined;
     },
     async disconnect() {
+      sessionGeneration++;
+      setEnabled(false);
       connecting?.abort();
       token = undefined;
       await sessionStore?.clear();

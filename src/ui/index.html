@@ -6,6 +6,7 @@
     <title>Song Request Player</title>
     <link rel="stylesheet" href="app.css" />
     <script src="normalization.js" defer></script>
+    <script src="stream-audio.js" defer></script>
     <script src="app.js" defer></script>
     <script src="settings.js" defer></script>
     <script src="help.js" defer></script>
@@ -130,6 +131,17 @@
                 Start Playback
               </button>
               <button type="button" id="skip" disabled>Skip</button>
+              <button
+                type="button"
+                id="mute-host"
+                aria-pressed="false"
+                disabled
+              >
+                Mute Player
+              </button>
+              <button type="button" id="open-audio-mixer" hidden>
+                Open Windows Volume Mixer
+              </button>
               <label class="volume" for="volume"
                 >Volume
                 <input
@@ -140,6 +152,41 @@
                   value="65"
                 /><output id="volume-value" for="volume">65%</output></label
               >
+              <label
+                id="discord-trim-control"
+                class="volume discord-trim"
+                hidden
+                for="discord-volume"
+                title="Adjust Discord only, independently of the player and OBS"
+              >
+                Discord trim
+                <input
+                  id="discord-volume"
+                  type="range"
+                  disabled
+                  min="0"
+                  max="100"
+                  value="75"
+                />
+                <output id="discord-volume-value" for="discord-volume"
+                  >75%</output
+                >
+              </label>
+            </div>
+            <div id="discord-monitor-controls" class="settings-actions" hidden>
+              <label for="discord-monitor"
+                >Listen through
+                <select id="discord-monitor" disabled>
+                  <option value="normal">Normal monitoring</option>
+                  <option value="discord">Discord</option>
+                  <option value="auto">Discord when I join</option>
+                </select>
+              </label>
+              <span
+                id="discord-monitor-status"
+                class="muted"
+                role="status"
+              ></span>
             </div>
             <label class="normalization"
               ><input id="normalize-volume" type="checkbox" checked disabled />
@@ -153,7 +200,16 @@
               <button type="button" id="copy-obs-queue" disabled>
                 Copy Song Queue Overlay URL
               </button>
+              <button type="button" id="copy-obs-audio" disabled>
+                Copy OBS Stream Audio URL
+              </button>
               <span class="muted" id="obs-overlay-status" role="status"></span>
+              <span
+                class="muted"
+                id="obs-audio-status"
+                role="status"
+                hidden
+              ></span>
             </div>
             <p class="muted" id="obs-overlay-error" role="status"></p>
           </section>
@@ -297,6 +353,23 @@
             <div id="settings-connections" class="settings-grid">
               <section aria-labelledby="twitch-settings">
                 <h2 id="twitch-settings">Twitch</h2>
+                <div class="settings-connection">
+                  <button id="twitch-connection-toggle" type="button" disabled>
+                    Connect Twitch
+                  </button>
+                  <button id="twitch-connection-retry" type="button" hidden>
+                    Retry
+                  </button>
+                  <span id="twitch-service-status" class="muted" role="status"
+                    >Checking settings</span
+                  >
+                </div>
+                <p
+                  id="twitch-connection-details"
+                  class="muted"
+                  role="status"
+                  hidden
+                ></p>
                 <label
                   >Channel
                   <input
@@ -321,22 +394,41 @@
               </section>
               <section aria-labelledby="discord-settings">
                 <h2 id="discord-settings">Discord</h2>
-                <label
-                  >Guild ID
-                  <input
-                    name="DISCORD_GUILD_ID"
-                    type="text"
-                    inputmode="numeric"
-                    spellcheck="false"
-                /></label>
-                <label
-                  >Channel ID (Optional)
-                  <input
-                    name="DISCORD_CHANNEL_ID"
-                    type="text"
-                    inputmode="numeric"
-                    spellcheck="false"
-                /></label>
+                <div class="settings-connection">
+                  <button id="discord-connection-toggle" type="button" disabled>
+                    Connect Discord
+                  </button>
+                  <button id="discord-connection-retry" type="button" hidden>
+                    Retry
+                  </button>
+                  <span id="discord-service-status" class="muted" role="status"
+                    >Checking settings</span
+                  >
+                </div>
+                <p
+                  id="discord-connection-details"
+                  class="muted"
+                  role="status"
+                  hidden
+                ></p>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Guild ID
+                    <input
+                      name="DISCORD_GUILD_ID"
+                      type="text"
+                      inputmode="numeric"
+                      spellcheck="false"
+                  /></label>
+                  <label
+                    >Channel ID (Optional)
+                    <input
+                      name="DISCORD_CHANNEL_ID"
+                      type="text"
+                      inputmode="numeric"
+                      spellcheck="false"
+                  /></label>
+                </div>
                 <label
                   >Bot Token
                   <input
@@ -351,8 +443,111 @@
                   Clear Saved Discord Token</label
                 >
               </section>
+              <section aria-labelledby="discord-voice-settings">
+                <h2 id="discord-voice-settings">
+                  Discord Voice &amp; Monitoring
+                </h2>
+                <label>
+                  Voice Channel ID (Optional)
+                  <input
+                    name="DISCORD_VOICE_CHANNEL_ID"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="20"
+                    pattern="[0-9]{17,20}"
+                    spellcheck="false"
+                  />
+                </label>
+                <div id="discord-monitor-setup" class="settings-stack" hidden>
+                  <label
+                    >My Discord User ID (optional for automatic monitoring)
+                    <input
+                      name="DISCORD_MONITOR_USER_ID"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="20"
+                      pattern="[0-9]{17,20}"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <p class="muted">
+                    Enable Developer Mode in Discord, right-click your own
+                    profile, and choose Copy User ID. This lets the player
+                    restore normal monitoring when you leave the bot's channel.
+                  </p>
+                  <label
+                    >OBS music source (optional)
+                    <input
+                      name="DISCORD_MONITOR_OBS_INPUT"
+                      type="text"
+                      placeholder="Music / Song Request Player"
+                    />
+                  </label>
+                  <label
+                    >OBS WebSocket port
+                    <input
+                      name="DISCORD_MONITOR_OBS_PORT"
+                      type="number"
+                      min="1"
+                      max="65535"
+                    />
+                  </label>
+                  <label
+                    >OBS WebSocket password
+                    <input
+                      name="DISCORD_MONITOR_OBS_PASSWORD"
+                      type="password"
+                      data-credential
+                      autocomplete="new-password"
+                    />
+                  </label>
+                  <label class="checkbox" hidden
+                    ><input
+                      name="clear_DISCORD_MONITOR_OBS_PASSWORD"
+                      type="checkbox"
+                    />
+                    Clear saved OBS password</label
+                  >
+                  <p class="muted">
+                    Optional: enter the exact OBS music source name and
+                    WebSocket details to pause its speaker monitoring without
+                    muting the stream. Use a dedicated music source set to
+                    Monitor and Output. Save and restart the player after
+                    changing the OBS connection details.
+                  </p>
+                </div>
+                <div class="settings-connection">
+                  <button id="join-discord-voice" type="button" disabled>
+                    Join Voice
+                  </button>
+                  <button id="leave-discord-voice" type="button" disabled>
+                    Leave Voice
+                  </button>
+                </div>
+                <p id="discord-voice-status" class="muted" role="status">
+                  Save your Discord bot token, server ID and voice channel ID to
+                  enable voice controls.
+                </p>
+                <p
+                  id="discord-voice-error"
+                  class="muted"
+                  role="alert"
+                  hidden
+                ></p>
+              </section>
               <section aria-labelledby="youtube-settings">
                 <h2 id="youtube-settings">YouTube Live Chat</h2>
+                <div class="settings-connection">
+                  <button id="youtube-connection-toggle" type="button" disabled>
+                    Connect YouTube Chat
+                  </button>
+                  <button id="youtube-connection-retry" type="button" hidden>
+                    Retry
+                  </button>
+                  <span id="youtube-service-status" class="muted" role="status"
+                    >Checking settings</span
+                  >
+                </div>
                 <label
                   >Livestream URL (Optional)
                   <input
@@ -363,8 +558,8 @@
                     spellcheck="false"
                 /></label>
                 <p class="muted">
-                  Set the API key under Playback. Clear the livestream URL to
-                  disconnect.
+                  Set the API key under Playback. Use Disconnect YouTube Chat to
+                  pause without clearing the livestream URL.
                 </p>
               </section>
               <section aria-labelledby="spotify-connection-settings">
@@ -382,9 +577,17 @@
                   <code>http://127.0.0.1:43827/spotify/callback</code> as the
                   redirect URI. Save, restart, then select Connect Spotify.
                 </p>
-                <button id="spotify-connect" type="button" disabled>
-                  Connect Spotify
-                </button>
+                <div class="settings-connection">
+                  <button id="spotify-connect" type="button" disabled>
+                    Connect Spotify
+                  </button>
+                  <button id="spotify-forget" type="button" hidden disabled>
+                    Forget sign-in
+                  </button>
+                  <span id="spotify-service-status" class="muted" role="status"
+                    >Checking settings</span
+                  >
+                </div>
                 <p
                   class="muted"
                   id="spotify-connection-message"
@@ -876,7 +1079,59 @@
             <div id="settings-playback" class="settings-grid" hidden>
               <div class="settings-stack">
                 <section aria-labelledby="fallback-playlist-settings">
-                  <h2 id="fallback-playlist-settings">Fallback Playlist</h2>
+                  <h2 id="fallback-playlist-settings">Fallback Playlists</h2>
+                  <fieldset id="fallback-playlist-options">
+                    <legend>Active Playlist</legend>
+                    <label class="checkbox">
+                      <input
+                        id="fallback-playlist-off"
+                        type="radio"
+                        name="fallback-selection"
+                        checked
+                      />
+                      Off
+                    </label>
+                    <div id="saved-fallback-playlists"></div>
+                    <button id="add-fallback-playlist" type="button">
+                      Add Playlist
+                    </button>
+                  </fieldset>
+                  <template id="fallback-playlist-row">
+                    <div class="fallback-playlist-row">
+                      <label>
+                        Playlist Name
+                        <input
+                          data-playlist-name
+                          type="text"
+                          maxlength="100"
+                          placeholder="Optional"
+                        />
+                      </label>
+                      <label>
+                        Spotify or YouTube Playlist URL
+                        <input
+                          data-playlist-url
+                          type="url"
+                          maxlength="512"
+                          spellcheck="false"
+                          required
+                        />
+                      </label>
+                      <div class="settings-connection">
+                        <label class="checkbox">
+                          <input
+                            data-playlist-active
+                            type="radio"
+                            name="fallback-selection"
+                          />
+                          Use for fallback
+                        </label>
+                        <button data-playlist-remove type="button">
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </template>
                   <label
                     >Track Order
                     <select name="FALLBACK_PLAYLIST_SHUFFLE">
@@ -884,24 +1139,54 @@
                       <option value="on">Shuffle</option>
                     </select></label
                   >
-                  <label
-                    >Spotify or YouTube Playlist URL
-                    <input
-                      name="FALLBACK_PLAYLIST_URL"
-                      type="url"
-                      maxlength="512"
-                      spellcheck="false"
-                  /></label>
                   <p class="muted">
-                    Loops the first 200 playlist entries when requests run out.
-                    Queued songs take over after the current track. Clear the
-                    URL to turn this off.
+                    Save Settings to apply. The active playlist loops up to 500
+                    entries when requests run out. Queued songs take over after
+                    the current track.
                   </p>
                   <p class="muted">
                     For Spotify, connect an account that owns or collaborates on
                     the playlist. The player looks for matching YouTube
                     versions.
                   </p>
+                </section>
+                <section aria-labelledby="host-monitoring-settings">
+                  <h2 id="host-monitoring-settings">Player Audio</h2>
+                  <label>
+                    Audio Route
+                    <select name="HOST_MONITOR_MODE">
+                      <option value="player">Built-in OBS audio feed</option>
+                      <option value="obs">
+                        All playback modes · Windows virtual audio cable
+                      </option>
+                    </select>
+                  </label>
+                  <div
+                    id="obs-host-monitor-fields"
+                    class="settings-stack"
+                    hidden
+                  >
+                    <p class="muted">
+                      In Windows Volume Mixer, send Song Request Player and
+                      external music apps to the virtual cable. In OBS, capture
+                      the cable and enable monitoring on that source to hear it
+                      through OBS.
+                    </p>
+                    <label
+                      >Recording Device for Discord Voice
+                      <input
+                        name="DISCORD_VOICE_CAPTURE_DEVICE"
+                        type="text"
+                        maxlength="256"
+                        placeholder="CABLE Output (VB-Audio Virtual Cable)"
+                      />
+                    </label>
+                    <p class="muted">
+                      Enter the exact DirectShow device name for the dedicated
+                      music cable if you use Discord voice. Save and restart to
+                      apply this route.
+                    </p>
+                  </div>
                 </section>
                 <section aria-labelledby="normalization-settings">
                   <h2 id="normalization-settings">Volume Normalization</h2>
@@ -914,60 +1199,62 @@
                     />
                     Normalize Volume</label
                   >
-                  <label
-                    >Target Level (dBFS)
-                    <input
-                      name="NORMALIZATION_TARGET_DB"
-                      type="number"
-                      min="-35"
-                      max="-10"
-                      required
-                  /></label>
-                  <label
-                    >Maximum Boost (dB)
-                    <input
-                      name="NORMALIZATION_MAX_BOOST_DB"
-                      type="number"
-                      min="0"
-                      max="18"
-                      required
-                  /></label>
-                  <label
-                    >Maximum Cut (dB)
-                    <input
-                      name="NORMALIZATION_MAX_CUT_DB"
-                      type="number"
-                      min="0"
-                      max="30"
-                      required
-                  /></label>
-                  <label
-                    >Attack (ms)
-                    <input
-                      name="NORMALIZATION_ATTACK_MS"
-                      type="number"
-                      min="0"
-                      max="1000"
-                      required
-                  /></label>
-                  <label
-                    >Release (ms)
-                    <input
-                      name="NORMALIZATION_RELEASE_MS"
-                      type="number"
-                      min="0"
-                      max="1000"
-                      required
-                  /></label>
-                  <label
-                    >Knee (dB)
-                    <input
-                      name="NORMALIZATION_KNEE_DB"
-                      type="number"
-                      min="0"
-                      max="40"
-                      required
-                  /></label>
+                  <div class="settings-fields settings-fields-compact">
+                    <label
+                      >Target Level (dBFS)
+                      <input
+                        name="NORMALIZATION_TARGET_DB"
+                        type="number"
+                        min="-35"
+                        max="-10"
+                        required
+                    /></label>
+                    <label
+                      >Maximum Boost (dB)
+                      <input
+                        name="NORMALIZATION_MAX_BOOST_DB"
+                        type="number"
+                        min="0"
+                        max="18"
+                        required
+                    /></label>
+                    <label
+                      >Maximum Cut (dB)
+                      <input
+                        name="NORMALIZATION_MAX_CUT_DB"
+                        type="number"
+                        min="0"
+                        max="30"
+                        required
+                    /></label>
+                    <label
+                      >Attack (ms)
+                      <input
+                        name="NORMALIZATION_ATTACK_MS"
+                        type="number"
+                        min="0"
+                        max="1000"
+                        required
+                    /></label>
+                    <label
+                      >Release (ms)
+                      <input
+                        name="NORMALIZATION_RELEASE_MS"
+                        type="number"
+                        min="0"
+                        max="1000"
+                        required
+                    /></label>
+                    <label
+                      >Knee (dB)
+                      <input
+                        name="NORMALIZATION_KNEE_DB"
+                        type="number"
+                        min="0"
+                        max="40"
+                        required
+                    /></label>
+                  </div>
                   <p class="muted">
                     Attack and release control how quickly compression engages
                     and eases off. A higher knee makes compression engage more
@@ -1069,107 +1356,111 @@
                   <label>Text <input name="OBS_TEXT" type="color" /></label>
                   <label>Accent <input name="OBS_ACCENT" type="color" /></label>
                 </div>
-                <label
-                  >Background Opacity (%)
-                  <input
-                    name="OBS_OPACITY"
-                    type="number"
-                    min="0"
-                    max="100"
-                    required
-                /></label>
-                <label
-                  >Card Width (px)
-                  <input
-                    name="OBS_WIDTH"
-                    type="number"
-                    min="240"
-                    max="1440"
-                    required
-                /></label>
-                <label
-                  >Title Size (px)
-                  <input
-                    name="OBS_TITLE_SIZE"
-                    type="number"
-                    min="16"
-                    max="72"
-                    required
-                /></label>
-                <label
-                  >Card Padding (px)
-                  <input
-                    name="OBS_CARD_PADDING"
-                    type="number"
-                    min="4"
-                    max="48"
-                    required
-                /></label>
-                <label
-                  >Corner Radius (px)
-                  <input
-                    name="OBS_CARD_RADIUS"
-                    type="number"
-                    min="0"
-                    max="48"
-                    required
-                /></label>
-                <label
-                  >Artwork Size (px)
-                  <input
-                    name="OBS_ARTWORK_SIZE"
-                    type="number"
-                    min="32"
-                    max="240"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Background Opacity (%)
+                    <input
+                      name="OBS_OPACITY"
+                      type="number"
+                      min="0"
+                      max="100"
+                      required
+                  /></label>
+                  <label
+                    >Card Width (px)
+                    <input
+                      name="OBS_WIDTH"
+                      type="number"
+                      min="240"
+                      max="1440"
+                      required
+                  /></label>
+                  <label
+                    >Title Size (px)
+                    <input
+                      name="OBS_TITLE_SIZE"
+                      type="number"
+                      min="16"
+                      max="72"
+                      required
+                  /></label>
+                  <label
+                    >Card Padding (px)
+                    <input
+                      name="OBS_CARD_PADDING"
+                      type="number"
+                      min="4"
+                      max="48"
+                      required
+                  /></label>
+                  <label
+                    >Corner Radius (px)
+                    <input
+                      name="OBS_CARD_RADIUS"
+                      type="number"
+                      min="0"
+                      max="48"
+                      required
+                  /></label>
+                  <label
+                    >Artwork Size (px)
+                    <input
+                      name="OBS_ARTWORK_SIZE"
+                      type="number"
+                      min="32"
+                      max="240"
+                      required
+                  /></label>
+                </div>
               </section>
               <section aria-labelledby="obs-content-settings">
                 <h2 id="obs-content-settings">Track Details</h2>
-                <label
-                  >Track Artwork
-                  <select name="OBS_ARTWORK">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Requester Name
-                  <select name="OBS_REQUESTER_NAME">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Requester Avatar
-                  <select name="OBS_REQUESTER_AVATAR">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Avatar Size (px)
-                  <input
-                    name="OBS_AVATAR_SIZE"
-                    type="number"
-                    min="16"
-                    max="64"
-                    required
-                /></label>
-                <label
-                  >Elapsed Time
-                  <select name="OBS_ELAPSED">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Track Length
-                  <select name="OBS_DURATION">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Track Artwork
+                    <select name="OBS_ARTWORK">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Requester Name
+                    <select name="OBS_REQUESTER_NAME">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Requester Avatar
+                    <select name="OBS_REQUESTER_AVATAR">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Avatar Size (px)
+                    <input
+                      name="OBS_AVATAR_SIZE"
+                      type="number"
+                      min="16"
+                      max="64"
+                      required
+                  /></label>
+                  <label
+                    >Elapsed Time
+                    <select name="OBS_ELAPSED">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Track Length
+                    <select name="OBS_DURATION">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                </div>
                 <p class="muted">
                   Changes apply when saved. Expand the OBS Browser Source
                   dimensions if the card is clipped.
@@ -1177,84 +1468,90 @@
               </section>
               <section aria-labelledby="obs-progress-settings">
                 <h2 id="obs-progress-settings">Progress Bar</h2>
-                <label
-                  >Progress Bar
-                  <select name="OBS_PROGRESS">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Bar Thickness (px)
-                  <input
-                    name="OBS_PROGRESS_HEIGHT"
-                    type="number"
-                    min="2"
-                    max="20"
-                    required
-                /></label>
-                <label
-                  >Progress Dot
-                  <select name="OBS_PROGRESS_DOT">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Dot Size (px)
-                  <input
-                    name="OBS_PROGRESS_DOT_SIZE"
-                    type="number"
-                    min="6"
-                    max="32"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Progress Bar
+                    <select name="OBS_PROGRESS">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Bar Thickness (px)
+                    <input
+                      name="OBS_PROGRESS_HEIGHT"
+                      type="number"
+                      min="2"
+                      max="20"
+                      required
+                  /></label>
+                  <label
+                    >Progress Dot
+                    <select name="OBS_PROGRESS_DOT">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Dot Size (px)
+                    <input
+                      name="OBS_PROGRESS_DOT_SIZE"
+                      type="number"
+                      min="6"
+                      max="32"
+                      required
+                  /></label>
+                </div>
               </section>
               <section aria-labelledby="obs-transitions-settings">
                 <h2 id="obs-transitions-settings">Track Transitions</h2>
-                <label
-                  >Track Transition
-                  <select name="OBS_TRANSITION">
-                    <option value="crossfade">Crossfade</option>
-                    <option value="cut">Cut</option>
-                  </select></label
-                >
-                <label
-                  >Crossfade Duration (Milliseconds)
-                  <input
-                    name="OBS_TRANSITION_MS"
-                    type="number"
-                    min="100"
-                    max="2500"
-                    required
-                /></label>
-                <label
-                  >Hold Previous Card (Seconds)
-                  <input
-                    name="OBS_TRANSITION_HOLD"
-                    type="number"
-                    min="0"
-                    max="30"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Track Transition
+                    <select name="OBS_TRANSITION">
+                      <option value="crossfade">Crossfade</option>
+                      <option value="cut">Cut</option>
+                    </select></label
+                  >
+                  <label
+                    >Crossfade Duration (Milliseconds)
+                    <input
+                      name="OBS_TRANSITION_MS"
+                      type="number"
+                      min="100"
+                      max="2500"
+                      required
+                  /></label>
+                  <label
+                    >Hold Previous Card (Seconds)
+                    <input
+                      name="OBS_TRANSITION_HOLD"
+                      type="number"
+                      min="0"
+                      max="30"
+                      required
+                  /></label>
+                </div>
               </section>
               <section aria-labelledby="obs-visualization-settings">
                 <h2 id="obs-visualization-settings">Audio Visualization</h2>
-                <label
-                  >VU Meter
-                  <select name="OBS_METER">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Audio Visualization
-                  <select name="OBS_VISUALIZATION">
-                    <option value="off">Off</option>
-                    <option value="spectrum">Spectrum</option>
-                    <option value="waveform">Waveform</option>
-                  </select></label
-                >
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >VU Meter
+                    <select name="OBS_METER">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Audio Visualization
+                    <select name="OBS_VISUALIZATION">
+                      <option value="off">Off</option>
+                      <option value="spectrum">Spectrum</option>
+                      <option value="waveform">Waveform</option>
+                    </select></label
+                  >
+                </div>
               </section>
             </div>
             <div id="settings-queue-overlay" class="settings-grid" hidden>
@@ -1271,60 +1568,62 @@
                     >Accent <input name="OBS_QUEUE_ACCENT" type="color"
                   /></label>
                 </div>
-                <label
-                  >Background Opacity (%)
-                  <input
-                    name="OBS_QUEUE_OPACITY"
-                    type="number"
-                    min="0"
-                    max="100"
-                    required
-                /></label>
-                <label
-                  >Card Width (px)
-                  <input
-                    name="OBS_QUEUE_WIDTH"
-                    type="number"
-                    min="240"
-                    max="1440"
-                    required
-                /></label>
-                <label
-                  >Title Size (px)
-                  <input
-                    name="OBS_QUEUE_TITLE_SIZE"
-                    type="number"
-                    min="16"
-                    max="72"
-                    required
-                /></label>
-                <label
-                  >Card Padding (px)
-                  <input
-                    name="OBS_QUEUE_CARD_PADDING"
-                    type="number"
-                    min="4"
-                    max="48"
-                    required
-                /></label>
-                <label
-                  >Corner Radius (px)
-                  <input
-                    name="OBS_QUEUE_CARD_RADIUS"
-                    type="number"
-                    min="0"
-                    max="48"
-                    required
-                /></label>
-                <label
-                  >Artwork Size (px)
-                  <input
-                    name="OBS_QUEUE_ARTWORK_SIZE"
-                    type="number"
-                    min="32"
-                    max="240"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Background Opacity (%)
+                    <input
+                      name="OBS_QUEUE_OPACITY"
+                      type="number"
+                      min="0"
+                      max="100"
+                      required
+                  /></label>
+                  <label
+                    >Card Width (px)
+                    <input
+                      name="OBS_QUEUE_WIDTH"
+                      type="number"
+                      min="240"
+                      max="1440"
+                      required
+                  /></label>
+                  <label
+                    >Title Size (px)
+                    <input
+                      name="OBS_QUEUE_TITLE_SIZE"
+                      type="number"
+                      min="16"
+                      max="72"
+                      required
+                  /></label>
+                  <label
+                    >Card Padding (px)
+                    <input
+                      name="OBS_QUEUE_CARD_PADDING"
+                      type="number"
+                      min="4"
+                      max="48"
+                      required
+                  /></label>
+                  <label
+                    >Corner Radius (px)
+                    <input
+                      name="OBS_QUEUE_CARD_RADIUS"
+                      type="number"
+                      min="0"
+                      max="48"
+                      required
+                  /></label>
+                  <label
+                    >Artwork Size (px)
+                    <input
+                      name="OBS_QUEUE_ARTWORK_SIZE"
+                      type="number"
+                      min="32"
+                      max="240"
+                      required
+                  /></label>
+                </div>
               </section>
               <section aria-labelledby="obs-queue-content-settings">
                 <h2 id="obs-queue-content-settings">Queue Display</h2>
@@ -1338,50 +1637,52 @@
                     required
                 /></label>
                 <p class="muted">Set 0 to show all waiting songs.</p>
-                <label
-                  >Song Titles
-                  <select name="OBS_QUEUE_TRUNCATE_TITLES">
-                    <option value="off">Wrap</option>
-                    <option value="on">Truncate to One Line</option>
-                  </select></label
-                >
-                <label
-                  >Song Queue Header
-                  <select name="OBS_QUEUE_SHOW_HEADER">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Track Artwork
-                  <select name="OBS_QUEUE_ARTWORK">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Requester Name
-                  <select name="OBS_QUEUE_REQUESTER_NAME">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Requester Avatar
-                  <select name="OBS_QUEUE_REQUESTER_AVATAR">
-                    <option value="on">Show</option>
-                    <option value="off">Hide</option>
-                  </select></label
-                >
-                <label
-                  >Avatar Size (px)
-                  <input
-                    name="OBS_QUEUE_AVATAR_SIZE"
-                    type="number"
-                    min="16"
-                    max="64"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Song Titles
+                    <select name="OBS_QUEUE_TRUNCATE_TITLES">
+                      <option value="off">Wrap</option>
+                      <option value="on">Truncate to One Line</option>
+                    </select></label
+                  >
+                  <label
+                    >Song Queue Header
+                    <select name="OBS_QUEUE_SHOW_HEADER">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Track Artwork
+                    <select name="OBS_QUEUE_ARTWORK">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Requester Name
+                    <select name="OBS_QUEUE_REQUESTER_NAME">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Requester Avatar
+                    <select name="OBS_QUEUE_REQUESTER_AVATAR">
+                      <option value="on">Show</option>
+                      <option value="off">Hide</option>
+                    </select></label
+                  >
+                  <label
+                    >Avatar Size (px)
+                    <input
+                      name="OBS_QUEUE_AVATAR_SIZE"
+                      type="number"
+                      min="16"
+                      max="64"
+                      required
+                  /></label>
+                </div>
                 <p class="muted">
                   Changes apply when saved. Expand the OBS Browser Source
                   dimensions if the card is clipped.
@@ -1389,22 +1690,24 @@
               </section>
               <section aria-labelledby="obs-queue-transitions-settings">
                 <h2 id="obs-queue-transitions-settings">Queue Transitions</h2>
-                <label
-                  >Queue Transition
-                  <select name="OBS_QUEUE_TRANSITION">
-                    <option value="crossfade">Crossfade</option>
-                    <option value="cut">Cut</option>
-                  </select></label
-                >
-                <label
-                  >Crossfade Duration (Milliseconds)
-                  <input
-                    name="OBS_QUEUE_TRANSITION_MS"
-                    type="number"
-                    min="100"
-                    max="2500"
-                    required
-                /></label>
+                <div class="settings-fields settings-fields-compact">
+                  <label
+                    >Queue Transition
+                    <select name="OBS_QUEUE_TRANSITION">
+                      <option value="crossfade">Crossfade</option>
+                      <option value="cut">Cut</option>
+                    </select></label
+                  >
+                  <label
+                    >Crossfade Duration (Milliseconds)
+                    <input
+                      name="OBS_QUEUE_TRANSITION_MS"
+                      type="number"
+                      min="100"
+                      max="2500"
+                      required
+                  /></label>
+                </div>
               </section>
             </div>
             <div id="settings-transfer" class="settings-grid" hidden>
@@ -1455,8 +1758,9 @@
             <h2 id="setup-heading">Setup Wizard</h2>
             <p class="muted">
               Choose a service to get its credentials and save them here. You
-              can skip any service. Saved bot tokens are encrypted on this
-              computer.
+              can skip any service. Saved tokens and Spotify sign-in are
+              encrypted on this computer. Manage saved connections independently
+              in Settings > Connections.
             </p>
             <nav class="setup-steps" aria-label="Setup steps">
               <button type="button" data-step="spotify" aria-current="step">
@@ -1464,6 +1768,7 @@
               </button>
               <button type="button" data-step="discord">Discord</button>
               <button type="button" data-step="twitch">Twitch</button>
+              <button type="button" data-step="youtube">YouTube</button>
               <button type="button" data-step="finish">Finish</button>
             </nav>
             <form id="setup-form" autocomplete="off">
@@ -1617,49 +1922,48 @@
                 <legend>Twitch Bot and Channel</legend>
                 <ol>
                   <li>
-                    Enable two-factor authentication on your developer account
-                    and register an application in the
+                    Open
                     <button
                       type="button"
                       class="help-link"
-                      data-help-link="twitch"
+                      data-help-link="twitch-token-generator"
                     >
-                      Twitch Developer Console</button
-                    >. For the Twitch CLI, register
-                    <code>http://localhost:3000</code> as its OAuth Redirect
-                    URL.
+                      TwitchTokenGenerator</button
+                    >, a third-party tool, and choose
+                    <strong>Custom Scope Token</strong>. Review the permissions
+                    before authorizing.
                   </li>
                   <li>
-                    Install the
-                    <button
-                      type="button"
-                      class="help-link"
-                      data-help-link="twitch-cli"
-                    >
-                      Twitch CLI</button
-                    >. Run <code>twitch configure</code> with your Twitch app's
-                    Client ID and Client Secret, then run the command below.
+                    Select <code>user:read:chat</code> and
+                    <code>user:write:chat</code>. For Channel Point requests,
+                    also select <code>channel:read:redemptions</code> and
+                    authorize as the broadcaster.
                   </li>
                   <li>
-                    Authorize with the Twitch account that will send chat
-                    replies. For Channel Points, authorize as the broadcaster
-                    and add the rewards scope shown below. Paste the CLI’s
-                    <strong>User Access Token</strong> and enter the stream’s
-                    channel login.
+                    Generate and copy the Access Token. Paste it below, along
+                    with your stream channel's login. Keep the token private.
+                    For chat only, authorize using the account that will reply
+                    in chat.
                   </li>
                 </ol>
-                <p>
-                  Chat only:
-                  <code
-                    >twitch token -u -s 'user:read:chat user:write:chat'</code
+                <p class="muted">
+                  If you prefer your own Twitch developer application, use the
+                  <button
+                    type="button"
+                    class="help-link"
+                    data-help-link="twitch"
                   >
-                </p>
-                <p>
-                  Chat and Channel Points:
-                  <code
-                    >twitch token -u -s 'user:read:chat user:write:chat
-                    channel:read:redemptions'</code
+                    Developer Console
+                  </button>
+                  and
+                  <button
+                    type="button"
+                    class="help-link"
+                    data-help-link="twitch-cli"
                   >
+                    Twitch CLI
+                  </button>
+                  to obtain a user access token with the same scopes.
                 </p>
                 <div class="setup-fields">
                   <label
@@ -1701,6 +2005,61 @@
                   /></label>
                 </div>
               </fieldset>
+              <fieldset
+                class="setup-step"
+                data-provider="youtube"
+                hidden
+                disabled
+              >
+                <legend>YouTube API Key and Live Chat</legend>
+                <ol>
+                  <li>
+                    Open
+                    <button
+                      type="button"
+                      class="help-link"
+                      data-help-link="google"
+                    >
+                      Google Cloud Console</button
+                    >, select a project, and enable YouTube Data API v3.
+                  </li>
+                  <li>
+                    Under APIs &amp; Services > Credentials create an API key
+                    and restrict it to YouTube Data API v3. Paste it below. For
+                    live chat requests, enter the URL or ID of the current
+                    livestream.
+                  </li>
+                  <li>
+                    Save and restart to apply the API key for YouTube search and
+                    playback checks. Live chat can be connected or disconnected
+                    in Settings > Connections.
+                  </li>
+                </ol>
+                <div class="setup-fields">
+                  <label
+                    >API Key
+                    <input
+                      name="YOUTUBE_API_KEY"
+                      type="password"
+                      data-credential
+                      maxlength="4096"
+                      autocomplete="new-password"
+                      required
+                  /></label>
+                  <label
+                    >Livestream URL (Optional)
+                    <input
+                      name="YOUTUBE_LIVE_VIDEO"
+                      type="text"
+                      maxlength="2048"
+                      spellcheck="false"
+                      placeholder="YouTube livestream link or video ID"
+                  /></label>
+                </div>
+                <p class="muted">
+                  Skip if you only need keyless YouTube playback and search.
+                </p>
+              </fieldset>
               <section
                 id="setup-finish"
                 aria-labelledby="finish-heading"
@@ -1738,8 +2097,9 @@
                   </li>
                 </ul>
                 <p class="muted">
-                  Twitch and Discord connect when you save their settings. Test
-                  Discord with
+                  Twitch and Discord connect when saved unless you previously
+                  disconnected them. Reconnect here or in Settings > Connections
+                  without entering credentials again. Test Discord with
                   <code data-queue-platform="discord">/songqueue</code> and
                   Twitch with
                   <code data-queue-platform="twitch">!songqueue</code>. After
@@ -1766,6 +2126,94 @@
             ></p>
           </section>
           <details>
+            <summary>Connect, Disconnect, and Manage Services</summary>
+            <p>
+              Open <strong>Settings > Connections</strong>. Save credentials and
+              IDs first, then use the service's Connect or Disconnect button.
+              Disconnect keeps credentials, commands, and preferences and stays
+              in effect after restart. Retry attempts a failed connection
+              without deleting settings.
+            </p>
+            <ul>
+              <li>
+                <strong>Twitch:</strong> disconnect stops chat and Channel Point
+                listeners; reconnect restores the saved reward preferences.
+              </li>
+              <li>
+                <strong>Discord:</strong> disconnect stops the bot and leaves
+                voice. Connect again, then select Join Voice if needed.
+              </li>
+              <li>
+                <strong>YouTube Live Chat:</strong> disconnect pauses chat only;
+                YouTube search and playback are unaffected.
+              </li>
+              <li>
+                <strong>Spotify:</strong> reconnect reuses the saved encrypted
+                sign-in when valid. Use Forget sign-in only to remove
+                authorization or switch accounts. External Spotify playback is
+                unaffected.
+              </li>
+            </ul>
+            <p>
+              Connections are separate from
+              <strong>Requests > Request Services</strong>, which controls
+              accepted music providers, and
+              <strong>Accept Chat Requests</strong>, which pauses incoming
+              requests without disconnecting chat.
+            </p>
+          </details>
+          <details>
+            <summary>Discord Voice and Listening Without Double Audio</summary>
+            <ol>
+              <li>
+                Install the bot with permission to View Channel, Connect and
+                Speak in your voice channel. Copy the voice channel ID using
+                Discord Developer Mode.
+              </li>
+              <li>
+                In Settings > Connections > Discord Voice &amp; Monitoring, save
+                the voice channel ID, then connect Discord and click
+                <strong>Join Voice</strong>. The text-channel ID is separate.
+              </li>
+              <li>
+                For local audio or yt-dlp Audio, the built-in feed sends music
+                to Discord. For all playback modes on Windows, use the virtual
+                cable described under Capture Audio in OBS and enter its exact
+                recording device under Playback > Player Audio.
+              </li>
+            </ol>
+            <p>
+              The Player's <strong>Volume</strong> sets the main music level.
+              <strong>Discord trim</strong> adjusts the voice output separately.
+              Both must be above zero for music to be audible in Discord. These
+              Discord controls appear only after voice is configured.
+            </p>
+            <ul>
+              <li>
+                <strong>Normal monitoring:</strong> hear the player or OBS as
+                usual.
+              </li>
+              <li>
+                <strong>Discord:</strong> suppress local music monitoring while
+                the bot is joined, so you can hear the music through Discord.
+              </li>
+              <li>
+                <strong>Discord when I join:</strong> do this only when your
+                Discord account is in the bot's voice channel. Save My Discord
+                User ID in Connections first.
+              </li>
+            </ul>
+            <p>
+              If normally listening through OBS, set the exact dedicated music
+              source, WebSocket port (usually 4455), and password in Discord
+              Voice &amp; Monitoring. Enable OBS WebSocket and use Monitor and
+              Output for that source. Save and restart. The player temporarily
+              turns off monitoring for that source, preserving its stream audio,
+              and restores monitoring when Discord listening ends. If OBS cannot
+              be reached, check the status rather than muting the whole stream.
+            </p>
+          </details>
+          <details>
             <summary>Twitch Chat, Channel Points, and Role Limits</summary>
             <p>
               Use the <strong>Twitch</strong> step above to set up EventSub
@@ -1785,8 +2233,9 @@
                 is used for chat replies and Channel Points.
               </li>
               <li>
-                Select <strong>Load Rewards</strong>, add your chosen rewards,
-                turn on <strong>Reward Requests</strong>, and save. Look for
+                In Settings > Twitch Rewards, select
+                <strong>Load Rewards</strong>, add your chosen rewards, turn on
+                <strong>Reward Requests</strong>, and save. Look for
                 <strong>Listening for redemptions</strong>. While Reward
                 Requests is On, viewers submit songs through the reward. The
                 request command’s help and queue commands still work. Enter just
@@ -1816,7 +2265,10 @@
               <strong>Connections</strong>. Viewers can use
               <code id="help-youtube-request-command">!sr</code> followed by a
               song title or track link. Accepted songs appear in
-              <strong>Up Next</strong>.
+              <strong>Up Next</strong>. YouTube Live Chat does not post replies.
+              Connect or disconnect it under Settings > Connections without
+              removing the broadcast URL; YouTube playback and search are
+              independent.
             </p>
           </details>
           <details>
@@ -1866,7 +2318,7 @@
               <li>
                 <strong>Desktop</strong> Use <strong>Add Request</strong> for a
                 link or a title and artist. Use
-                <strong>Add Audio File</strong> for a local track. Select
+                <strong>Add Audio Files</strong> for a local track. Select
                 <strong>Start Playback</strong> to start the queue.
               </li>
               <li>
@@ -1920,8 +2372,10 @@
                 >
                 on Discord. Use <code>list</code> to see waiting positions,
                 <code>mine</code> to find yours, and <code>remove</code> with no
-                position to withdraw your latest waiting request. Change either
-                command in Settings.
+                position to withdraw your latest waiting request. Other actions
+                include now, recent, status, services, open, close, skip and
+                bump (subject to permissions). Change command names in Settings
+                > Chat Commands.
               </li>
               <li>
                 <strong>Remove a Waiting Request</strong> On Twitch, use
@@ -1995,6 +2449,35 @@
             </ul>
           </details>
           <details>
+            <summary>Fallback Playlists and Continuous Playback</summary>
+            <p>
+              In <strong>Settings > Playback > Fallback Playlists</strong>, add
+              named YouTube or Spotify playlists, choose Use for fallback, set
+              Playlist Order or Shuffle, and save. The selected playlist loops
+              up to 500 tracks while the request queue is empty. Incoming
+              requests take over after the current track. Choose Off to pause
+              fallback without deleting saved playlists. Spotify playlists need
+              a connected account with access; matching YouTube versions play in
+              the app.
+            </p>
+          </details>
+          <details>
+            <summary>Volume Normalization and Audio Crossfade</summary>
+            <p>
+              Normalize Volume remembers the toggle and applies to local files
+              and yt-dlp Audio. In Settings > Playback > Volume Normalization,
+              set target level, maximum boost and cut, attack, release, and
+              knee; save tuning changes. Embedded players, Audius streams and
+              external Spotify audio are not normalized by the app. Volume
+              remains the final player level.
+            </p>
+            <p>
+              Under Audio Transitions, set Crossfade Duration to blend
+              consecutive local or yt-dlp tracks; 0 disables it. Embedded and
+              external sources switch without this crossfade.
+            </p>
+          </details>
+          <details>
             <summary>Save and Load a Song Queue</summary>
             <p>
               Use <strong>Save Queue</strong> on the Player tab to back up the
@@ -2044,17 +2527,19 @@
           <details>
             <summary>Show Now Playing in OBS</summary>
             <p>
-              In the Player tab, select <strong>Copy OBS Overlay URL</strong>.
-              On the same PC, add a <strong>Browser Source</strong> in OBS,
-              leave <strong>Local File</strong> off, and paste the URL. Start
-              with a width of 640 and a height of 200. If OBS was open before
-              the player, refresh the source once the player is running.
+              In the Player tab, select
+              <strong>Copy Now Playing Overlay URL</strong>. On the same PC, add
+              a <strong>Browser Source</strong> in OBS, leave
+              <strong>Local File</strong> off, and paste the URL. Start with a
+              width of 640 and a height of 200. If OBS was open before the
+              player, refresh the source once the player is running.
             </p>
             <p>
               Customize the card, requester avatar, progress bar and dot, and
-              audio visualization in <strong>Settings → OBS Overlay</strong>.
-              Live VU, spectrum, and waveform are available with local files and
-              YouTube in yt-dlp Audio mode. For a SoundCloud embed, choose
+              audio visualization in
+              <strong>Settings > OBS Now Playing</strong>. Live VU, spectrum,
+              and waveform are available with local files and YouTube in yt-dlp
+              Audio mode. For a SoundCloud embed, choose
               <strong>Waveform</strong> to show the published track shape when
               available. The widget supplies playback timing and artwork, while
               live VU and spectrum require audio samples. Try a height of 240 if
@@ -2063,7 +2548,7 @@
             <p>
               Adding a waiting song keeps the current card visible. The overlay
               also holds the last card during brief connection failures. Use
-              <strong>Settings → OBS Overlay → Track Transitions</strong> to
+              <strong>Settings > OBS Now Playing → Track Transitions</strong> to
               adjust the card crossfade and how long to hold the previous song.
               To blend audio, use
               <strong>Settings → Playback → Audio Transitions</strong>. Audio
@@ -2072,14 +2557,57 @@
             </p>
           </details>
           <details>
+            <summary>Show the Song Queue in OBS</summary>
+            <p>
+              Click <strong>Copy Song Queue Overlay URL</strong> on the Player
+              tab. Add a separate OBS Browser Source on the same PC with Local
+              File off and paste the URL. Set its size to fit the waiting
+              tracks. In Settings > OBS Song Queue, customize the appearance,
+              maximum songs (0 = all), wrapped or truncated titles, header,
+              artwork, requester details and transitions. Saving updates the
+              overlay independently of Now Playing.
+            </p>
+          </details>
+          <details>
             <summary>Capture Audio in OBS</summary>
             <p>
-              Start a track in the player. In OBS on Windows, add
-              <strong>Application Audio Capture</strong> and select the Song
-              Request Player window. A source install may appear as
-              <code>electron.exe</code>. Check the Audio Mixer and make a short
-              test recording. If Desktop Audio is also capturing the player,
-              remove the duplicate from your mix.
+              Choose the route under
+              <strong>Settings > Playback > Player Audio</strong>, save and
+              restart when changing routes.
+            </p>
+            <ol>
+              <li>
+                <strong>Built-in OBS audio feed:</strong> for local files and
+                yt-dlp Audio, copy OBS Stream Audio URL from the Player tab into
+                an OBS Browser Source. Enable Control audio via OBS, assign it
+                to the stream audio track and configure monitoring. Click Mute
+                Player to silence only the app speakers while the OBS feed and
+                Discord continue. Unmute Player restores local playback.
+              </li>
+              <li>
+                <strong
+                  >All playback modes (Windows virtual audio cable):</strong
+                >
+                route Song Request Player and any external music app to the
+                cable playback endpoint in Windows Volume Mixer. In OBS capture
+                the cable recording endpoint using Audio Input Capture, assign
+                it to a stream track and monitor it on physical speakers or
+                headphones. For Discord, specify the same recording endpoint by
+                its exact DirectShow name. To list devices use
+                <code>ffmpeg -list_devices true -f dshow -i dummy</code>.
+              </li>
+              <li>
+                <strong>Application Audio Capture:</strong> alternatively,
+                capture the player window in OBS (a source launch may appear as
+                electron.exe). This captures audio audible from the app; do not
+                combine it with a second feed capturing the same music.
+              </li>
+            </ol>
+            <p>
+              Watch the OBS audio meter and make a short test recording. Avoid
+              capturing the same audio through Desktop Audio as well. If the
+              browser audio source is waiting for interaction, open Interact in
+              OBS and click inside the source.
             </p>
             <p>
               Use music you have permission to broadcast.
@@ -2093,13 +2621,16 @@
             <p>
               Use <strong>Export Saved Settings</strong> and
               <strong>Import Settings</strong> on the Settings tab to migrate
-              configuration. Exports omit credentials by default. If you include
-              them, keep the plain-text export private.
+              configuration, including saved connection preferences. Exports
+              omit credentials by default. If you include them, keep the
+              plain-text export private.
             </p>
             <p>
               To replace a token, enter its new value in Settings or rerun its
               wizard step. To remove it, use the corresponding
-              <strong>Clear Saved</strong> checkbox in Settings and save.
+              <strong>Clear Saved</strong> checkbox in Settings and save. To
+              temporarily stop a service, use Disconnect instead. Spotify
+              sign-in is removed separately with Forget sign-in.
             </p>
           </details>
         </div>
