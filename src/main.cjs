@@ -8,11 +8,13 @@ const {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   safeStorage,
   session,
   shell,
 } = require("electron");
+const { createHotkeys, hotkeyDefaults } = require("./playback-hotkeys.cjs");
 const {
   existsSync,
   mkdirSync,
@@ -24,8 +26,10 @@ const {
 const { basename, dirname, extname, isAbsolute, join } = require("node:path");
 const { pathToFileURL, fileURLToPath } = require("node:url");
 const { parseTrack, displayTrackTitle } = require("./links.cjs");
+const { localAudioId, playbackUrl, currentPlayback: matchPlayback } = require("./playback-identity.cjs");
 const { RequestQueue } = require("./queue.cjs");
 const { saveQueueFile, readQueueFile } = require("./queue-backup.cjs");
+const { protectedDataFiles } = require("./export-destination.cjs");
 const { listTwitchRewards } = require("./twitch-rewards.cjs");
 const { createChatConnections } = require("./chat.cjs");
 const {
@@ -150,6 +154,11 @@ async function start() {
     }
   }
   const config = settings.runtime();
+  const hotkeys = createHotkeys(globalShortcut, (action) => {
+    if (!quitting && window && !window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send("queue:hotkey", action);
+  });
+  services.push(() => hotkeys.clear());
   const youtubeSearchKey = config.YOUTUBE_API_KEY;
   const windows = process.platform === "win32";
   const sourceTools = windows && !app.isPackaged && process.arch === "x64";
@@ -174,6 +183,8 @@ async function start() {
     const saved = settings.runtime();
     return {
       ...settings.view(),
+      hotkeys: hotkeys.view(),
+      hotkeyDefaults,
       discordVoiceConfigured: discordVoiceConfigured(saved),
       restartRequired:
         JSON.stringify(saved) !==
@@ -269,6 +280,7 @@ async function start() {
       "stream-audio-worklet.js": "stream-audio-worklet.js",
       "app.css": "app.css",
       "settings.js": "settings.js",
+      "hotkey-capture.js": "hotkey-capture.js",
       "help.js": "help.js",
       "header-badge.png": "header-badge.png",
     },
@@ -277,7 +289,7 @@ async function start() {
     (id) => {
       const entry = queue.state.current;
       for (const candidate of [entry, outgoingAudio]) {
-        if (candidate?.id === id && candidate.track.provider === "local")
+        if (candidate && localAudioId(candidate) === id)
           return fileURLToPath(candidate.track.url);
         const file = youtubeAudio?.fileFor(candidate, id);
         if (file) return file;
@@ -389,7 +401,7 @@ async function start() {
   const snapshot = () => {
     const clean = (entry) => {
       if (!entry) return null;
-      const { provider: type, url, mediaId, embeddingBlocked } = entry.track;
+      const { provider: type, mediaId, embeddingBlocked } = entry.track;
       return {
         id: entry.id,
         fallback: entry.fallback === true,
@@ -403,13 +415,15 @@ async function start() {
           title: displayTrackTitle(entry.track),
           mediaId,
           embeddingBlocked: embeddingBlocked && !youtubeAudio,
-          url: type === "local" ? ui.base + "audio/" + entry.id : url,
+          url: playbackUrl(entry, ui.base),
         },
         original: entry.original,
       };
     };
+    const { history, fallbackResume, ...publicState } = queue.state;
     return {
-      ...queue.state,
+      ...publicState,
+      previousAvailable: history.length > 0,
       current: clean(queue.state.current),
       pending: queue.state.pending.map(clean),
       statuses: { ...statuses },
@@ -458,6 +472,7 @@ async function start() {
     };
   };
   const publish = () => {
+    if (quitting) return;
     if (obsMonitor) obsMonitor.setDesired(monitorState().active);
     if (window && !window.isDestroyed())
       window.webContents.send("queue:state", snapshot());
@@ -584,11 +599,14 @@ async function start() {
     config.AUDIO_CROSSFADE_SECONDS = saved.AUDIO_CROSSFADE_SECONDS;
     const previousPlaylist = config.FALLBACK_PLAYLIST_URL;
     for (const key of Object.keys(playbackDefaults)) config[key] = saved[key];
+    hotkeys.apply(config);
     fallback.configure(
       config.FALLBACK_PLAYLIST_URL,
       config.FALLBACK_PLAYLIST_SHUFFLE === "on",
     );
     fallback.retry();
+    if (previousPlaylist !== config.FALLBACK_PLAYLIST_URL)
+      queue.clearFallbackResume();
     if (
       previousPlaylist !== config.FALLBACK_PLAYLIST_URL &&
       queue.state.current?.fallback
@@ -609,13 +627,7 @@ async function start() {
     publish();
   }
   function currentPlayback(id, url) {
-    const current = queue.state.current;
-    if (!current || current.id !== id) return;
-    const currentUrl =
-      current.track.provider === "local"
-        ? ui.base + "audio/" + current.id
-        : current.track.url;
-    if (url === currentUrl) return current;
+    return matchPlayback(queue.state.current, id, url, ui.base);
   }
   async function setChatConnection(service, enabled) {
     if (
@@ -661,6 +673,7 @@ async function start() {
       void fallback.fill();
     },
     advance: (id, expectedNext, expectedUrl, failure) => {
+      if (queue.state.current?.id !== id) return false;
       if (expectedUrl !== undefined && !currentPlayback(id, expectedUrl))
         return false;
       if (expectedNext && queue.state.pending[0]?.id !== expectedNext)
@@ -674,6 +687,10 @@ async function start() {
       }
       queue.advance(id);
       return true;
+    },
+    previous: (id, expectedUrl) => {
+      if (id !== null && !currentPlayback(id, expectedUrl)) return false;
+      return queue.previous(id);
     },
     remove: (id) => queue.remove(id),
     moveUp: (id) => queue.moveUp(id),
@@ -711,9 +728,7 @@ async function start() {
       return saveQueueFile(
         filePath,
         state,
-        ["queue.json", "queue.json.tmp", "settings.json"].map((name) =>
-          join(directory, name),
-        ),
+        protectedDataFiles(directory),
       );
     },
     loadQueue: async () => {
@@ -868,6 +883,15 @@ async function start() {
       return ui.base + "audio/" + audioId;
     },
     settings: settingsView,
+    beginHotkeyCapture: () => {
+      if (quitting || !window?.isFocused())
+        throw new Error("Focus the player window and try again.");
+      hotkeys.suspend();
+    },
+    endHotkeyCapture: () => {
+      if (!quitting) hotkeys.resume();
+      return hotkeys.view();
+    },
     joinDiscordVoice: () => {
       if (!config.DISCORD_VOICE_CHANNEL_ID)
         throw new Error("Save a Discord voice channel ID first.");
@@ -1029,8 +1053,10 @@ async function start() {
             "alternatives",
             "resolveApplePlayback",
             "advance",
+            "previous",
             "youtubeAudio",
             "settings",
+            "endHotkeyCapture",
             "saveSettings",
             "importSettings",
             "exportSettings",
@@ -1089,13 +1115,17 @@ async function start() {
     },
   });
   window.on("page-title-updated", (event) => event.preventDefault());
+  window.on("blur", () => { if (!quitting) hotkeys.resume(); });
+  window.webContents.on("dom-ready", () => { if (!quitting) hotkeys.resume(); });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("render-process-gone", () => {
+    if (!quitting) hotkeys.resume();
     overlayPlayback.clear();
     voice.leave();
     voice.stop();
   });
+  hotkeys.apply(config);
   await window.loadURL(page);
   void fallback.fill();
   publish();
@@ -1113,14 +1143,20 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", (event) => {
     if (quitting) return;
     quitting = true;
-    for (const stop of services.reverse()) stop();
-    if (closeYouTubeAudio || closeDiscordObsMonitor) {
-      event.preventDefault();
-      Promise.allSettled([
-        closeYouTubeAudio?.(),
-        closeDiscordObsMonitor?.(),
-      ]).finally(() => app.quit());
+    event.preventDefault();
+    const cleanup = [];
+    for (const stop of [...services].reverse()) {
+      try { cleanup.push(Promise.resolve(stop())); }
+      catch (error) { cleanup.push(Promise.reject(error)); }
     }
+    for (const stop of [closeYouTubeAudio, closeDiscordObsMonitor]) {
+      if (stop) cleanup.push(Promise.resolve().then(() => stop()));
+    }
+    Promise.allSettled(cleanup).then((results) => {
+      if (results.some((result) => result.status === "rejected"))
+        console.warn("Some player resources could not be closed cleanly.");
+      app.quit();
+    });
   });
   app
     .whenReady()

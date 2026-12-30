@@ -2049,6 +2049,19 @@ test("loopback HTTP serves listed assets and authorized local audio ranges", asy
   );
 });
 
+test("loopback rejects unrelated requests and contains errors from a not-yet-ready policy", async () => {
+  const host = "127.0.0.1:12345";
+  let policyCalls = 0;
+  const request = mockHttpRequest(createHandler("/private/", () => host, {}, () => {
+    policyCalls++;
+    throw new Error("Provider initializing");
+  }, () => null), host);
+  assert.equal((await request("/unrelated")).status, 404);
+  assert.equal(policyCalls, 0);
+  assert.equal((await request("/private/index.html")).status, 404);
+  assert.equal(policyCalls, 1);
+});
+
 test("OBS browser source exposes only the playing title and requester on loopback", async (t) => {
   let handle;
   const createServer = http.createServer;

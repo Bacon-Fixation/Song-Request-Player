@@ -8,8 +8,8 @@ const connectionDefaults = Object.fromEntries(
   Object.values(connectionFlags).map((key) => [key, "on"]),
 );
 function connectionEnabled(config, service) {
-  const flag =
-    connectionFlags[service === "twitchRewards" ? "twitch" : service];
+  const name = service === "twitchRewards" ? "twitch" : service;
+  const flag = Object.hasOwn(connectionFlags, name) ? connectionFlags[name] : undefined;
   return Boolean(flag && config[flag] !== "off");
 }
 function connectionConfigured(config, service) {

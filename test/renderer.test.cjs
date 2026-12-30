@@ -61,7 +61,7 @@ function openPlayer(initialState, actions = {}, audioFeatures = {}) {
         ? audioFeatures.providerFrame
         : createElement(),
   });
-  let publish;
+  let publish, hotkey;
   const context = createContext({
     document,
     window: new EventTarget(),
@@ -77,13 +77,51 @@ function openPlayer(initialState, actions = {}, audioFeatures = {}) {
       onState: (callback) => {
         publish = callback;
       },
+      onHotkey: (callback) => {
+        hotkey = callback;
+      },
       ...actions,
     },
   });
   runInContext(source, context);
   runInContext(help, context);
-  return { element, publish };
+  return { element, publish, hotkey, context };
 }
+
+test("transport hotkeys use the same guarded actions as the player buttons", async () => {
+  const current = {
+    id: "current",
+    track: { provider: "youtube", title: "Track", url: "https://youtu.be/abcdefghijk" },
+    requester: { source: "desktop", name: "Host" },
+  };
+  const calls = [];
+  const { element, publish, hotkey } = openPlayer(
+    Promise.resolve({ ...snapshot, pending: [current] }),
+    {
+      start: async () => calls.push("start"),
+      previous: async (...args) => calls.push(["previous", ...args]),
+      advance: async (...args) => calls.push(["next", ...args]),
+    },
+  );
+  await tick();
+  assert.equal(element("previous").disabled, true);
+  hotkey("previous");
+  hotkey("playPause");
+  await tick();
+  assert.deepEqual(calls, ["start"]);
+  publish({ ...snapshot, current, previousAvailable: true });
+  await tick();
+  assert.equal(element("previous").disabled, false);
+  hotkey("previous");
+  hotkey("next"); // busy until the previous-track action completes
+  await tick();
+  hotkey("next");
+  await tick();
+  assert.deepEqual(calls.slice(1), [
+    ["previous", "current", current.track.url],
+    ["next", "current", null, current.track.url],
+  ]);
+});
 
 test("the virtual cable route opens Windows audio settings and has no OBS mute control", async () => {
   const opened = [];
@@ -339,6 +377,33 @@ test("player copies the OBS URL and reports when local audio starts, pauses and 
   ]);
 });
 
+test("a local replacement with the same queue ID reloads audio and ignores old media events", async () => {
+  const calls = [];
+  const first = { id: "same-id", track: { title: "First", provider: "local", url: "http://127.0.0.1:12345/audio/first" }, requester: { name: "Host", source: "desktop" } };
+  const next = { ...first, track: { ...first.track, title: "Second", url: "http://127.0.0.1:12345/audio/second" } };
+  const { element, publish } = openPlayer(Promise.resolve({ ...snapshot, current: first }), {
+    playbackStarted: async () => {},
+    playbackStopped: async () => {},
+    advance: async (...args) => calls.push(args),
+  });
+  await tick();
+  element("play").dispatchEvent(new Event("click"));
+  await tick();
+  const audio = element("audio");
+  assert.equal(audio.src, first.track.url);
+  audio.currentSrc = first.track.url;
+  publish({ ...snapshot, current: next });
+  await tick();
+  assert.equal(audio.src, next.track.url);
+  audio.dispatchEvent(new Event("ended"));
+  await tick();
+  assert.deepEqual(calls, []);
+  audio.currentSrc = next.track.url;
+  audio.dispatchEvent(new Event("ended"));
+  await tick();
+  assert.deepEqual(calls, [[next.id, null, next.track.url]]);
+});
+
 test("failed native playback unloads the audio and allows a retry", async () => {
   const url = "http://127.0.0.1:12345/audio/failure";
   const current = {
@@ -476,7 +541,7 @@ test("native audio overlaps the outgoing track and ramps both decks after the ne
   oldDeck.dispatchEvent(new Event("playing"));
   oldDeck.dispatchEvent(new Event("timeupdate"));
   await tick();
-  assert.deepEqual(advances, [["first", "next"]]);
+  assert.deepEqual(advances, [["first", "next", start.current.track.url]]);
   assert.equal(oldDeck.paused, false);
   const newDeck = element("audio-next");
   assert.equal(newDeck.src, next.track.url);
@@ -857,6 +922,12 @@ test("Help wizard contains every service setup step and aligned form fields", ()
   assert.match(panel, /data-help-link="twitch-token-generator"/);
   assert.match(panel, /name="YOUTUBE_API_KEY"[^>]*data-credential/);
   assert.match(panel, /name="YOUTUBE_LIVE_VIDEO"/);
+  assert.match(panel, /What are API keys, tokens and IDs/);
+  assert.match(panel, /Copy Server ID/);
+  assert.match(panel, /not the Refresh Token or Client ID/);
+  assert.match(panel, /Skip for Now/);
+  assert.match(panel, /Do not choose OAuth Client ID or Service Account/);
+  assert.match(panel, /Restart App/);
   for (const name of [
     "Connect, Disconnect, and Manage Services",
     "Discord Voice and Listening Without Double Audio",
@@ -866,6 +937,49 @@ test("Help wizard contains every service setup step and aligned form fields", ()
   ]) {
     assert.ok(panel.includes(name), name);
   }
+});
+
+test("setup guide appears before services are configured and hides after setup", async () => {
+  const connections = Object.fromEntries(["spotify", "discord", "twitch", "youtube"].map((service) => [service, { configured: false, enabled: true }]));
+  const initial = { ...snapshot, serviceConnections: connections };
+  const { element, publish } = openPlayer(Promise.resolve(initial));
+  await tick();
+  assert.equal(element("setup-shortcut").hidden, false);
+  const opened = [];
+  element("help-tab").click = () => opened.push("help");
+  element("setup-heading").scrollIntoView = () => opened.push("wizard");
+  element("open-setup-wizard").dispatchEvent(new Event("click"));
+  assert.deepEqual(opened, ["help", "wizard"]);
+  publish({ ...initial, serviceConnections: { ...connections, twitch: { configured: true, enabled: true } } });
+  assert.equal(element("setup-shortcut").hidden, true);
+});
+
+test("wizard distinguishes skipped services, optional live chat, configuration errors and retryable failures", async () => {
+  const { context } = openPlayer(Promise.resolve(snapshot));
+  await tick();
+  const summary = runInContext("setupServiceSummary", context);
+  const view = { settings: {}, savedCredentials: {} };
+  const state = { statuses: {} };
+  assert.equal(summary(view, state, "discord").action, "setup");
+  assert.match(summary(view, state, "discord").text, /Not set up/);
+  view.savedCredentials.DISCORD_BOT_TOKEN = true;
+  assert.match(summary(view, state, "discord").text, /Server ID needed/);
+  view.settings.DISCORD_GUILD_ID = "123456789012345678";
+  state.statuses.discord = "Connected";
+  assert.equal(summary(view, state, "discord").action, null);
+  view.savedCredentials.YOUTUBE_API_KEY = true;
+  assert.match(summary(view, state, "youtube").text, /Live Chat optional/);
+  view.settings.YOUTUBE_LIVE_VIDEO = "abcdefghijk";
+  state.statuses.youtube = "Waiting for YouTube livestream chat";
+  assert.equal(summary(view, state, "youtube").action, null);
+  view.savedCredentials.TWITCH_OAUTH_TOKEN = true;
+  view.settings.TWITCH_CHANNEL = "example";
+  state.statuses.twitch = "Twitch token is invalid or expired.";
+  assert.equal(summary(view, state, "twitch").action, "setup");
+  state.statuses.twitch = "Could not start connection";
+  assert.equal(summary(view, state, "twitch").action, "retry");
+  state.serviceConnections = { twitch: { enabled: false } };
+  assert.equal(summary(view, state, "twitch").action, "connect");
 });
 
 test("settings cards retain unique control IDs and distinct Discord voice configuration", () => {

@@ -117,6 +117,8 @@ let requesterKey;
 
 function render() {
   if (!state) return;
+  $("setup-shortcut").hidden = !state.serviceConnections ||
+    Object.values(state.serviceConnections).some((service) => service.configured);
   renderHostMonitor();
   const { current, pending, statuses } = state;
   const provider = current?.track.provider;
@@ -173,6 +175,7 @@ function render() {
         ? "Playback is ready to start."
         : "Add a track link or an audio file to get started.";
   $("skip").disabled = !current || busy;
+  $("previous").disabled = !state.previousAvailable || busy;
   $("play").disabled =
     busy ||
     ["Loading", "Finding a Version"].includes(phase) ||
@@ -883,20 +886,35 @@ function applyState(next) {
 
 async function advance(expectedNext) {
   if (!state.current || busy) return;
-  const id = state.current.id;
+  const { id, track } = state.current;
   busy = true;
   render();
   await action(async () => {
     try {
-      if (expectedNext) await songs.advance(id, expectedNext);
-      else await songs.advance(id);
+      await songs.advance(id, expectedNext ?? null, track.url);
     } catch (error) {
-      fail("The queue could not advance. Use Skip to try again.");
+      fail("The queue could not advance. Use Next Track to try again.");
       throw error;
     } finally {
       busy = false;
       render();
       if (armed && !state.current && state.pending.length) requestStart();
+    }
+  });
+}
+
+async function previousTrack() {
+  if (!state?.previousAvailable || busy) return;
+  const current = state.current;
+  busy = true;
+  armed = true;
+  render();
+  await action(async () => {
+    try {
+      await songs.previous(current?.id ?? null, current?.track.url);
+    } finally {
+      busy = false;
+      render();
     }
   });
 }
@@ -1050,7 +1068,8 @@ for (const deck of decks) {
     });
   }
   deck.addEventListener("timeupdate", () => {
-    if (deck !== audio || !state || outgoingAudio || deck.seeking) return;
+    if (deck !== audio || !state || outgoingAudio || deck.seeking ||
+        deck.currentSrc !== active?.audioUrl) return;
     const next = state.pending[0];
     if (!canBlend(next)) return;
     const remaining =
@@ -1072,7 +1091,8 @@ for (const deck of decks) {
   });
 }
 
-$("play").addEventListener("click", () => {
+function togglePlayback() {
+  if (!state || $("play").disabled) return;
   notice();
   armed = true;
   if (phase === "Playing") {
@@ -1089,8 +1109,10 @@ $("play").addEventListener("click", () => {
     } else send("play");
   } else if (state.current) loadCurrent();
   else requestStart();
-});
+}
+$("play").addEventListener("click", togglePlayback);
 $("skip").addEventListener("click", () => advance());
+$("previous").addEventListener("click", previousTrack);
 $("copy-obs-queue").addEventListener("click", () =>
   action(async () => {
     await songs.copyOverlayUrl(true);
@@ -1314,6 +1336,12 @@ function receiveState(next) {
 }
 
 songs.onState(receiveState);
+songs.onHotkey((command) => {
+  if (!state) return;
+  if (command === "playPause") togglePlayback();
+  else if (command === "next") void advance();
+  else if (command === "previous") void previousTrack();
+});
 songs
   .state()
   .then((initial) => {

@@ -22,6 +22,7 @@ test("OBS audio relay accepts only its local origins and keys, and resets on lis
     connection.messages = [];
     connection.send = (payload) => connection.messages.push(payload);
     connection.terminate = () => connection.emit("close");
+    connection.close = () => connection.emit("close");
     return {
       connection,
       destroy() {
@@ -56,6 +57,8 @@ test("OBS audio relay accepts only its local origins and keys, and resets on lis
   ).connection;
   const listener = upgrade(listenerUrl, obs).connection;
   assert.deepEqual(publisher.messages, ["paired"]);
+  const duplicate = upgrade(listenerUrl, obs).connection;
+  assert.doesNotThrow(() => duplicate.emit("error", new Error("Close handshake failed")));
 
   listener.emit("message", Buffer.from("playing"), false);
   listener.emit("message", Buffer.alloc(8192), true);

@@ -1,10 +1,11 @@
 const fs = require("node:fs/promises");
-const { basename, dirname, extname, join, resolve } = require("node:path");
+const { dirname, extname, join } = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { randomUUID } = require("node:crypto");
 const { parseTrack, audiusId } = require("./links.cjs");
 const { audioTypes } = require("./server.cjs");
 const { safeAvatar } = require("./requester-avatar.cjs");
+const { exportDestination } = require("./export-destination.cjs");
 
 const format = "song-request-player-queue";
 const maxBytes = 8 * 1024 * 1024;
@@ -100,29 +101,9 @@ async function saveQueueFile(destination, state, protectedFiles) {
       "This queue only contains network-share audio. Add another track to save a backup.",
     );
   if (entries.length > 500) throw new Error("This queue is too large to save.");
-  const destinationPath = resolve(destination);
-  const directory = await fs.realpath(dirname(destinationPath));
-  const target = join(directory, basename(destinationPath));
-  const pathKey = (value) =>
-    process.platform === "win32" ? value.toLowerCase() : value;
-  const protectedPaths = await Promise.all(
-    protectedFiles.map(async (file) => {
-      const absolute = resolve(file);
-      const parent = dirname(absolute);
-      // Resolve the parent so paths are comparable even when the protected file does not exist yet.
-      const canonicalParent = await fs.realpath(parent).catch((error) => {
-        if (error.code === "ENOENT") return parent;
-        throw error;
-      });
-      return pathKey(join(canonicalParent, basename(absolute)));
-    }),
-  );
-  if (
-    basename(target).toLowerCase() === ".env" ||
-    protectedPaths.includes(pathKey(target))
-  ) {
-    throw new Error("Choose a separate file for the saved queue.");
-  }
+  const target = await exportDestination(destination, protectedFiles,
+    "Choose a separate file for the saved queue.");
+  const directory = dirname(target);
   const data = JSON.stringify({ format, version: 1, entries }, null, 2) + "\n";
   if (Buffer.byteLength(data) > maxBytes)
     throw new Error("This queue is too large to save.");

@@ -2,6 +2,9 @@ const { readFileSync, writeFileSync, renameSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { parseTrack, audiusId } = require("./links.cjs");
 const { createCooldowns } = require("./cooldowns.cjs");
+const { extname } = require("node:path");
+const { audioTypes } = require("./server.cjs");
+const historyLimit = 50;
 
 function trackKey(track) {
   if (["apple-music", "audius"].includes(track?.provider) && track.mediaId)
@@ -10,7 +13,7 @@ function trackKey(track) {
 }
 
 function validTrack(track) {
-  return (
+  if (!(
     [
       "youtube",
       "soundcloud",
@@ -23,12 +26,25 @@ function validTrack(track) {
     typeof track.url === "string" &&
     (track.provider !== "audius" ||
       (typeof track.mediaId === "string" && audiusId.test(track.mediaId)))
-  );
+  )) return false;
+  try {
+    if (track.provider === "local") {
+      const url = new URL(track.url);
+      return url.protocol === "file:" && !url.search && !url.hash &&
+        !url.username && !url.password &&
+        Object.hasOwn(audioTypes, extname(decodeURIComponent(url.pathname)).toLowerCase());
+    }
+    const parsed = parseTrack(track.url);
+    return parsed.provider === track.provider &&
+      (track.provider !== "youtube" || parsed.mediaId === track.mediaId);
+  } catch {
+    return false;
+  }
 }
 
 function validEntry(entry) {
   return (
-    typeof entry?.id === "string" &&
+    typeof entry?.id === "string" && entry.id.length > 0 &&
     validTrack(entry.track) &&
     typeof entry.requester?.source === "string" &&
     typeof entry.requester.id === "string" &&
@@ -51,6 +67,8 @@ class RequestQueue {
       normalizeVolume: true,
       requestsOpen: true,
       recent: [],
+      history: [],
+      fallbackResume: [],
     };
     let content;
     try {
@@ -69,6 +87,8 @@ class RequestQueue {
       !Array.isArray(saved?.pending) ||
       !saved.pending.every(validEntry) ||
       (saved.current !== null && !validEntry(saved.current)) ||
+      new Set([saved.current, ...saved.pending].filter(Boolean).map((entry) => entry.id)).size !==
+        saved.pending.length + Number(Boolean(saved.current)) ||
       !Number.isInteger(saved.volume) ||
       saved.volume < 0 ||
       saved.volume > 100
@@ -99,6 +119,9 @@ class RequestQueue {
       recent: Array.isArray(saved.recent)
         ? saved.recent.filter((title) => typeof title === "string").slice(0, 10)
         : [],
+      history: Array.isArray(saved.history)
+        ? saved.history.slice(0, historyLimit).filter(validEntry)
+        : [],
     };
   }
 
@@ -107,7 +130,7 @@ class RequestQueue {
     writeFileSync(
       `${this.file}.tmp`,
       JSON.stringify(
-        { ...next, current: next.current?.fallback ? null : next.current },
+        { ...next, current: next.current?.fallback ? null : next.current, fallbackResume: undefined },
         null,
         2,
       ),
@@ -245,11 +268,41 @@ class RequestQueue {
     if (this.state.current?.id !== id) return;
     const { track, fallback } = this.state.current;
     const title = track.provider === "local" ? "Local audio" : track.title;
-    const [current = null, ...pending] = this.state.pending;
+    const [nextRequest, ...pending] = this.state.pending;
+    const fallbackResume = [...this.state.fallbackResume];
+    const current = nextRequest ?? fallbackResume.shift() ?? null;
     const recent = fallback
       ? this.state.recent
       : [title, ...this.state.recent].slice(0, 10);
-    this.update({ ...this.state, current, pending, recent });
+    const history = [this.state.current, ...this.state.history].slice(0, historyLimit);
+    this.update({ ...this.state, current, pending, recent, history, fallbackResume });
+  }
+
+  previous(id) {
+    if ((this.state.current?.id ?? null) !== id || !this.state.history.length)
+      return false;
+    const [entry, ...history] = this.state.history;
+    const interrupted = this.state.current;
+    const pending = [...this.state.pending];
+    const fallbackResume = [...this.state.fallbackResume];
+    if (interrupted) {
+      const resume = { ...interrupted, id: randomUUID() };
+      if (resume.fallback) fallbackResume.unshift(resume);
+      else pending.unshift(resume);
+    }
+    this.update({
+      ...this.state,
+      current: { ...entry, id: randomUUID() },
+      pending,
+      history,
+      fallbackResume: fallbackResume.slice(0, historyLimit),
+    });
+    return true;
+  }
+
+  clearFallbackResume() {
+    if (this.state.fallbackResume.length)
+      this.update({ ...this.state, fallbackResume: [] });
   }
 
   replace(id, track) {

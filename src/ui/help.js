@@ -1,5 +1,31 @@
 "use strict";
 
+// The wizard distinguishes optional, incomplete setup from a failed connection.
+// Saved credential flags are booleans; no secret values are sent to this UI.
+function setupServiceSummary(view, state, service) {
+  if (!view) return { text: "Checking saved settings", action: null };
+  const { settings, savedCredentials } = view;
+  const missing = {
+    discord: !savedCredentials.DISCORD_BOT_TOKEN ? "Bot Token needed" :
+      !settings.DISCORD_GUILD_ID ? "Server ID needed" : "",
+    twitch: !savedCredentials.TWITCH_OAUTH_TOKEN ? "Access Token needed" :
+      !settings.TWITCH_CHANNEL ? "Channel username needed" : "",
+    youtube: !savedCredentials.YOUTUBE_API_KEY ? "API key needed" : "",
+  };
+  if (missing[service]) return { text: `Not set up — ${missing[service]}`, action: "setup" };
+  if (service === "youtube" && !settings.YOUTUBE_LIVE_VIDEO)
+    return { text: "API key saved — Live Chat optional", action: "setup" };
+  const connection = state?.statuses?.[service];
+  if (state?.serviceConnections?.[service]?.enabled === false)
+    return { text: "Disconnected — settings saved", action: "connect" };
+  if (!connection) return { text: "Checking connection", action: null };
+  if (/^(Connected|Connecting|Reconnecting|Checking Twitch token|Signing in|Joining|Waiting for YouTube livestream chat)/.test(connection))
+    return { text: connection, action: null };
+  if (/token.*(?:invalid|expired|rejected|needed)|invalid.*token|replace the bot token|use a Twitch User Access Token|check the Twitch channel|check server and channel IDs|API key needed|check the URL|check the key and stream|check the token and scopes|revoked access|invalid.*command/i.test(connection))
+    return { text: connection, action: "setup" };
+  return { text: connection, action: "retry" };
+}
+
 {
   const panel = document.getElementById("help-panel");
   const form = document.getElementById("setup-form");
@@ -18,6 +44,10 @@
   const twitchStatus = document.getElementById("setup-twitch-status");
   const youtubeStatus = document.getElementById("setup-youtube-status");
   const retryButtons = Array.from(panel.querySelectorAll("[data-reconnect]"));
+  document.getElementById("open-setup-wizard").addEventListener("click", () => {
+    document.getElementById("help-tab").click();
+    document.getElementById("setup-heading").scrollIntoView({ block: "start" });
+  });
   let step = 0;
   let view;
   let playerState;
@@ -45,45 +75,42 @@
     restart.hidden = !view?.restartRequired;
     restart.disabled = busy || connecting;
     copy.disabled = !view;
-    connect.disabled =
-      !view?.spotifyReady ||
-      !!playerState?.spotifyConnected ||
-      connecting ||
-      busy;
+    const spotifyIdSaved = Boolean(view?.settings.SPOTIFY_CLIENT_ID);
+    connect.disabled = !view || connecting || busy ||
+      (spotifyIdSaved && (!view.spotifyReady || !!playerState?.spotifyConnected));
+    connect.textContent = !spotifyIdSaved ? "Set Up Spotify" :
+      !view?.spotifyReady ? "Restart Required" : "Connect Spotify";
     spotifyStatus.textContent =
       playerState?.spotifyConnected && view?.spotifyReady
         ? "Connected"
         : view?.spotifyReady
           ? playerState?.spotifySessionSaved
-            ? "Disconnected (sign-in saved)"
-            : "Ready to connect"
+            ? "Disconnected — sign-in saved"
+            : "Ready — click Connect Spotify"
           : view?.settings.SPOTIFY_CLIENT_ID
-            ? "Restart to apply Client ID"
-            : "Client ID needed";
-    discordStatus.textContent =
-      playerState?.statuses.discord || "Checking connection";
-    twitchStatus.textContent =
-      playerState?.statuses.twitch || "Checking connection";
-    youtubeStatus.textContent =
-      playerState?.statuses.youtube || "Checking connection";
+            ? "Client ID saved — restart to connect"
+            : "Not set up — optional";
+    const summaries = {
+      discord: setupServiceSummary(view, playerState, "discord"),
+      twitch: setupServiceSummary(view, playerState, "twitch"),
+      youtube: setupServiceSummary(view, playerState, "youtube"),
+    };
+    discordStatus.textContent = summaries.discord.text;
+    twitchStatus.textContent = summaries.twitch.text;
+    youtubeStatus.textContent = summaries.youtube.text;
     for (const button of retryButtons) {
       const service = button.dataset.reconnect;
-      const connection = playerState?.statuses[service];
-      button.hidden =
-        !connection ||
-        connection === "Disabled" ||
-        /^(Connected|Connecting|Reconnecting|Checking Twitch token|Signing in|Joining)/.test(
-          connection,
-        );
+      const { action } = summaries[service];
+      button.hidden = !action;
       button.disabled = busy;
       const name = {
         twitch: "Twitch",
         discord: "Discord",
         youtube: "YouTube Chat",
       }[service];
-      button.textContent = connection?.endsWith("token needed")
+      button.textContent = action === "setup"
         ? `Set Up ${name}`
-        : playerState?.serviceConnections?.[service]?.enabled === false
+        : action === "connect"
           ? `Connect ${name}`
           : `Retry ${name}`;
     }
@@ -96,7 +123,7 @@
         const saved = view.savedCredentials[input.name];
         input.value = "";
         input.required = !saved;
-        input.placeholder = saved ? "Saved. Enter to replace." : "";
+        input.placeholder = saved ? "Saved — leave blank to keep it" : "Paste the copied key or token";
       } else {
         input.value = view.settings[input.name];
       }
@@ -132,7 +159,7 @@
   function feedback(message = "") {
     status.textContent = [
       message,
-      view?.restartRequired ? "Restart App to apply saved changes." : "",
+      view?.restartRequired ? "Your changes are saved. Click Restart App when ready to apply them." : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -190,7 +217,7 @@
       showView(next);
       document.dispatchEvent(new CustomEvent("setup-saved", { detail: next }));
       const savedProvider = steps[step].textContent;
-      selectStep(step + 1, `${savedProvider} settings saved.`);
+      selectStep(step + 1, `${savedProvider.trim()} settings saved. You can check the connection on the Finish step.`);
     }).then(() => {
       if (fields[step] !== field && !panel.hidden) steps[step].focus();
     });
@@ -211,7 +238,7 @@
   for (const button of retryButtons) {
     button.addEventListener("click", () => {
       const service = button.dataset.reconnect;
-      if (playerState?.statuses[service]?.endsWith("token needed")) {
+      if (setupServiceSummary(view, playerState, service).action === "setup") {
         selectStep(
           steps.findIndex((step) => step.dataset.step === service),
           "",
@@ -224,6 +251,10 @@
   }
   connect.addEventListener("click", async () => {
     if (connect.disabled) return;
+    if (!view?.settings.SPOTIFY_CLIENT_ID) {
+      selectStep(steps.findIndex((step) => step.dataset.step === "spotify"), "", true);
+      return;
+    }
     connecting = true;
     errorNotice.hidden = true;
     feedback(

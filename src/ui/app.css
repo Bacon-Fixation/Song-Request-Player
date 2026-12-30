@@ -383,6 +383,42 @@ html:has(#settings-panel:not([hidden])) {
   min-width: 0;
   margin: 0;
 }
+.hotkey-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.hotkey-binding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hotkey-binding output {
+  flex: 1 1 110px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #101219;
+  padding: 7px 8px;
+  font-family: inherit;
+  font-weight: 600;
+}
+#hotkey-capture-dialog {
+  width: min(440px, calc(100% - 32px));
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 12px 40px #0008;
+}
+#hotkey-capture-dialog::backdrop { background: #0009; }
+#hotkey-capture-dialog p { margin-top: 12px; line-height: 1.5; }
+#hotkey-capture-prompt { font-weight: 600; color: var(--accent); }
 .settings-grid .muted {
   font-size: 13px;
   line-height: 1.4;
@@ -505,6 +541,42 @@ html:has(#settings-panel:not([hidden])) {
   color: var(--accent);
   border-color: var(--accent);
 }
+.setup-shortcut,
+.setup-guide {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #161924;
+  padding: 12px 14px;
+  margin: 12px 0;
+}
+.setup-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.setup-shortcut p {
+  flex: 1 1 320px;
+}
+.setup-guide ul {
+  margin: 6px 0 10px;
+}
+.help-content .setup-basics {
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+.setup-step > ol > li + li {
+  margin-top: 10px;
+}
+.setup-step .setup-permissions {
+  margin: 6px 0;
+}
+.setup-copy code {
+  display: block;
+  margin-top: 4px;
+  user-select: all;
+}
 .setup-step {
   min-width: 0;
   border: 0;
@@ -514,6 +586,8 @@ html:has(#settings-panel:not([hidden])) {
 .setup-step legend {
   padding: 0;
   font-weight: 700;
+  margin-bottom: 8px;
+  font-size: 1.08rem;
 }
 .setup-step > label,
 .setup-fields {

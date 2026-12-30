@@ -70,8 +70,6 @@ function createHandler(
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    const name = request.url.slice(prefix.length).split("?")[0];
-    response.setHeader("Content-Security-Policy", policy(name));
     try {
       if (
         request.headers.host !== getHost() ||
@@ -80,6 +78,8 @@ function createHandler(
       ) {
         return response.writeHead(404).end();
       }
+      const name = request.url.slice(prefix.length).split("?")[0];
+      response.setHeader("Content-Security-Policy", policy(name));
       const getJson =
         name === "now-playing.json"
           ? getNowPlaying

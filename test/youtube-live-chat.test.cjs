@@ -77,8 +77,9 @@ test(
             if (pageToken) {
               yield {
                 items: [
-                  message("new", "^song Song One", 1000),
                   message("later", "^SONG Song Two", 2000),
+                  message("middle", "^song Song Middle", 1500),
+                  message("new", "^song Song One", 1000),
                 ],
               };
               const removal = message("remove", "^withdraw 2", 2500);
@@ -134,7 +135,7 @@ test(
     );
     assert.deepEqual(
       add.mock.calls.map((call) => call.arguments.slice(0, 3)),
-      ["Song One", "Song Two", "Last Song"].map((title) => [
+      ["Song One", "Song Middle", "Song Two", "Last Song"].map((title) => [
         title,
         {
           source: "youtube",

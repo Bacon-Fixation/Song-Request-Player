@@ -35,6 +35,140 @@
   let view;
   let busy = false;
   let revealingInvalid = false;
+  const hotkeyRows = Array.from(form.querySelectorAll("[data-hotkey]"));
+  const hotkeyDialog = document.getElementById("hotkey-capture-dialog");
+  const captureTitle = document.getElementById("hotkey-capture-title");
+  const capturePrompt = document.getElementById("hotkey-capture-prompt");
+  let recording = null;
+
+  function hotkeyInput(row) {
+    return form.elements.namedItem(row.dataset.hotkey);
+  }
+
+  function showHotkeys() {
+    if (!view) return;
+    for (const row of hotkeyRows) {
+      const name = row.dataset.hotkey;
+      const value = hotkeyInput(row).value;
+      row.querySelector("[data-hotkey-value]").textContent = value || "Not assigned";
+      row.querySelector("[data-hotkey-clear]").disabled = !value;
+      row.querySelector("[data-hotkey-status]").textContent =
+        value !== view.settings[name]
+          ? "Unsaved — select Save Settings to apply."
+          : view.hotkeys?.[name] ?? "";
+    }
+  }
+
+  async function startCapture(row, button) {
+    if (!view || recording || busy) return;
+    errorNotice.hidden = true;
+    const session = { row, button, pressed: new Set(), ready: false, finishing: false };
+    recording = session;
+    captureTitle.textContent = "Change " + row.querySelector("strong").textContent + " Hotkey";
+    capturePrompt.textContent = "Preparing to record...";
+    hotkeyDialog.showModal();
+    session.started = songs.beginHotkeyCapture();
+    try {
+      await session.started;
+      if (recording !== session || session.finishing) return;
+      session.ready = true;
+      capturePrompt.textContent = "Press your desired key combination.";
+    } catch (error) {
+      if (recording === session && !session.finishing)
+        await finishCapture(undefined, error);
+    }
+  }
+
+  async function finishCapture(value, error) {
+    const session = recording;
+    if (!session || session.finishing) return;
+    session.finishing = true;
+    capturePrompt.textContent = "Restoring playback shortcuts...";
+    try {
+      await session.started;
+    } catch (failure) {
+      error ??= failure;
+    }
+    try {
+      const statuses = await songs.endHotkeyCapture();
+      if (view) view.hotkeys = statuses;
+    } catch (failure) {
+      error ??= failure;
+    }
+    if (!error && value !== undefined) hotkeyInput(session.row).value = value;
+    recording = null;
+    hotkeyDialog.close();
+    session.button.focus();
+    showHotkeys();
+    if (error) {
+      errorNotice.textContent = error.message;
+      errorNotice.hidden = false;
+    }
+  }
+
+  function interceptCapture(event) {
+    if (!recording) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (!interceptCapture(event)) return;
+    const session = recording;
+    if (session.finishing) return;
+    if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+      void finishCapture();
+      return;
+    }
+    if (!session.ready || event.repeat || event.isComposing) return;
+    session.pressed.add(event.code || event.key);
+    if (session.candidate) return;
+    const value = capturedHotkey(event);
+    if (value === null) return;
+    if (!value) {
+      capturePrompt.textContent = "Use Ctrl, Alt, Shift, or Windows with another key, or a function/media key. Try again.";
+      return;
+    }
+    const duplicate = hotkeyRows.find((row) => row !== session.row && hotkeyInput(row).value === value);
+    if (duplicate) {
+      capturePrompt.textContent = value + " is already assigned to " + duplicate.querySelector("strong").textContent + ". Try another combination.";
+      return;
+    }
+    session.candidate = value;
+    capturePrompt.textContent = value + " — release the keys to finish.";
+  }, true);
+
+  document.addEventListener("keyup", (event) => {
+    if (!interceptCapture(event)) return;
+    const session = recording;
+    session.pressed.delete(event.code || event.key);
+    // Restore OS shortcuts only after the keys are released, so holding the
+    // old binding cannot accidentally pause or skip during recording.
+    if (session.candidate && !session.pressed.size &&
+        !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey)
+      void finishCapture(session.candidate);
+  }, true);
+
+  hotkeyDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    void finishCapture();
+  });
+  document.getElementById("hotkey-capture-cancel").addEventListener("click", () => void finishCapture());
+  window.addEventListener("blur", () => void finishCapture());
+  for (const row of hotkeyRows) {
+    const button = row.querySelector("[data-hotkey-change]");
+    button.addEventListener("click", () => void startCapture(row, button));
+    row.querySelector("[data-hotkey-clear]").addEventListener("click", () => {
+      hotkeyInput(row).value = "";
+      showHotkeys();
+    });
+  }
+  document.getElementById("hotkey-reset-defaults").addEventListener("click", () => {
+    for (const row of hotkeyRows)
+      hotkeyInput(row).value = view.hotkeyDefaults[row.dataset.hotkey];
+    showHotkeys();
+  });
 
   // Size cards by content rather than by the tallest card in each row.
   const cardSelector = ":scope > section, :scope > .settings-stack > section";
@@ -214,6 +348,7 @@
   }
 
   function showRestart(message = "") {
+    showHotkeys();
     restart.hidden = !view.restartRequired;
     status.textContent = [
       message,

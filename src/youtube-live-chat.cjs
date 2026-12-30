@@ -214,7 +214,14 @@ function connectYouTubeChat(
           signal.throwIfAborted();
           if (!batch.offlineAt) status("Connected");
           retryDelay = 3000;
-          for (const item of batch.items ?? []) {
+          // A batch can contain messages with different publication times.
+          // Keep the replay watermark monotonic without losing earlier messages
+          // from the same batch when they arrive out of order.
+          const items = [...(batch.items ?? [])].sort((a, b) =>
+            (Date.parse(a.snippet?.publishedAt) || 0) -
+            (Date.parse(b.snippet?.publishedAt) || 0),
+          );
+          for (const item of items) {
             signal.throwIfAborted();
             await addRequest(item);
           }

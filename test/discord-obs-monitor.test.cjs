@@ -149,3 +149,17 @@ test("closing while Discord monitoring is active restores OBS monitoring", async
   await monitor.close();
   assert.equal(mode(), on);
 });
+
+test("OBS missing password stops automatic retries until monitoring is explicitly retried", async (t) => {
+  const { monitor, sockets } = setup({ requirePassword: false, retryDelay: 10 });
+  t.after(() => monitor.close());
+  monitor.setDesired(true);
+  await settled(monitor);
+  assert.match(monitor.view().error, /password/);
+  await wait(40);
+  assert.equal(sockets.length, 1);
+  monitor.setDesired(false);
+  monitor.setDesired(true);
+  await settled(monitor);
+  assert.equal(sockets.length, 2);
+});

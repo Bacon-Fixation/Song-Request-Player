@@ -14,8 +14,40 @@ Open **Settings → Playback → YouTube → Playback Method**, choose **yt-dlp 
 
 1. Open the **Player** tab.
 2. Select **Add Request** and enter a song title and artist or paste a track URL. To play a local file, select **Add Audio Files**.
-3. Select **Start Playback**. Use **Move Up** and **Remove** to manage waiting tracks, or **Skip** to advance.
+3. Select **Start Playback**. Use **Move Up** and **Remove** to manage waiting tracks, **Next Track** to skip ahead, or **Previous Track** to replay the last track.
 4. To take chat requests, connect a platform below and turn on **Accept Chat Requests** in the Player tab.
+
+### Previous tracks and playback hotkeys
+
+The player remembers the last 50 tracks it advanced past (including skipped tracks and fallback songs). **Previous Track** replays the last one from the beginning and returns the interrupted request to the front of the queue. When returning from an interrupted fallback song, viewer requests still take priority. History survives an app restart; older installations begin with an empty replay history.
+
+Open **Settings > Playback > Playback Hotkeys**. The default shortcuts are:
+
+| Action | Default |
+| --- | --- |
+| Play / Pause | `Ctrl+Alt+P` |
+| Next Track | `Ctrl+Alt+Right` |
+| Previous Track | `Ctrl+Alt+Left` |
+
+To customize a shortcut, select **Change**, press the keys you want to use, and release them. You can also use function keys (such as `F9`) or supported media keys. Press Esc or select **Cancel** to keep the existing shortcut. Use **Clear** to disable a shortcut or **Reset to Defaults** to restore all three default bindings. Select **Save Settings** to activate changes immediately, even when the player is not focused. Previously saved custom or disabled shortcuts are preserved when updating the app. If a shortcut is unavailable because the operating system or another app has reserved it, choose a different combination. Each action needs a unique combination. These controls operate the Song Request Player queue and in-app playback, not the external Spotify application's playback controls.
+
+## First-time setup (no programming required)
+
+If you are new to API keys or tokens, open **Help > Setup Wizard** (or use **Open Setup Wizard** on the Player tab). Choose the services you actually want to use, follow their instructions in your browser, and copy the requested values into the player. You can skip every service and still play local audio and basic YouTube links.
+
+| What you want to do | What you need to set up |
+| --- | --- |
+| Play local audio or basic YouTube requests from the desktop | Nothing |
+| Accept requests from Twitch chat or Channel Points | Twitch username and a Twitch User Access Token |
+| Accept requests from a Discord server | Discord bot token and Server ID; Text Channel ID is optional |
+| Use official YouTube search, Music Only, or YouTube Live Chat | YouTube Data API key; the specific broadcast link is needed for live chat |
+| Search Spotify and create Spotify playlists | Spotify developer app Client ID and browser sign-in |
+
+**What do these terms mean?** An API is how the player communicates with a service. An API key identifies your app to a service. An access token grants permissions to a bot or account, much like a password. An ID identifies something like a server or application, but is not a password. OAuth is the sign-in and permission process where a service asks you to approve the player's access.
+
+**Keep secrets private.** Do not post API keys, access tokens or client secrets in chat, screenshots or public repositories. Copy them directly from the provider or trusted token tool into the matching field. A saved secret is not displayed again; leaving its field blank keeps the saved value. If one is exposed, revoke or reset it and save a replacement.
+
+**Finish your setup:** select **Save and Continue** on each service you configure. **Skip for Now** leaves that step unchanged. On **Finish**, restart if prompted, return to the wizard, and check your chosen services. Twitch and Discord usually connect automatically; Spotify requires an additional browser sign-in. Skipped services showing **Not set up** are not errors. Test a request before going live.
 
 ## Settings and backups
 
@@ -50,10 +82,12 @@ Under **Requests**, enable **Start on First Chat Request** to start playback whe
 
 ## Connect Twitch
 
-1. Open [TwitchTokenGenerator](https://twitchtokengenerator.com/), a third-party tool, and choose **Custom Scope Token**.
-2. Select `user:read:chat` and `user:write:chat`. If you plan to accept Channel Point requests, add the permissions listed in the [Channel Point setup](#accept-twitch-channel-point-requests) before generating the token.
+You need a **Twitch User Access Token**, which lets the player read and reply in Twitch chat without using your password. Decide which account should reply. For Channel Point requests, use your streaming account (the broadcaster); for chat only, you can use a separate bot account.
+
+1. Open [TwitchTokenGenerator](https://twitchtokengenerator.com/), an independent third-party tool, and choose **Custom Scope Token**. Review the site and use it only if you trust it. You do not need to enter a Client ID or Client Secret when using its shared app.
+2. Select the permissions (called scopes) `user:read:chat` to read messages and `user:write:chat` to post replies. If you plan to accept Channel Point requests, add `channel:read:redemptions` and any other permissions listed in the [Channel Point setup](#accept-twitch-channel-point-requests) before generating the token.
 3. Select **Generate Token**. On the Twitch authorization page, confirm you're signed into the account that should send chat replies, then select **Authorize**. For Channel Point requests, sign in as the broadcaster.
-4. Back on the generator, copy the **Access Token**. In Song Request Player, open **Settings → Connections → Twitch**, paste it into **Twitch User Access Token**, and enter the stream channel's Twitch username. Keep the token private.
+4. Back on the generator, copy the **Access Token**, not the Refresh Token or Client ID. Paste it into **Twitch User Access Token** in the Setup Wizard or Settings. Enter your streaming channel's username (the name in your Twitch URL), not its numerical ID or the bot's username. Keep the token private.
 5. Select **Save Settings** and check the connection under **Help → Finish**. In the connected channel, try `!sr Daft Punk One More Time` for chat requests or `!songqueue` for a queue summary. Change the request command under **Settings → Chat Commands**.
 
 If the access token expires or is revoked, generate a fresh one with the same permissions and save it in Twitch settings.
@@ -79,9 +113,11 @@ While Reward Requests is on, the Twitch song-request chat command is ignored. Tw
 
 ## Connect Discord
 
-1. Open the [Discord Developer Portal](https://discord.com/developers/applications), select **New Application**, and name it. Open its **Bot** page, select **Reset Token** for the new bot, and copy the token. Keep the token private.
-2. On the app's **Installation** page, enable **Guild Install** and set the install scopes to `bot` and `applications.commands`. Open the install link, choose your server, and authorize the installation. [Discord setup guide](https://docs.discord.com/developers/quick-start/getting-started)
-3. Open **Settings → Connections → Discord**. Enter the bot token and your server's **Guild ID**. To accept requests in one text channel, also enter its **Channel ID**. In Discord, enable **User Settings → Advanced → Developer Mode**, then right-click the server icon or channel to copy its ID.
+The bot is an automated Discord account. You need a Discord account with permission to add apps to your server, not a personal Discord user token.
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), sign in, select **New Application**, and give it a name such as Song Request Player. Open its **Bot** page in the left menu. Select **Reset Token** if you need a new bot token, copy it and paste it directly into the player's private Bot Token field. Resetting an existing token invalidates the old one. Leave privileged intents off for this player.
+2. On the app's **Installation** page, enable **Guild Install** (server installation), select **Discord Provided Link**, and add the scopes `bot` and `applications.commands` under Guild Install. Choose appropriate bot permissions such as View Channel and Send Messages, but not Administrator. Save, copy the install link, open it in your browser, choose your server, and authorize. [Discord setup guide](https://docs.discord.com/developers/quick-start/getting-started)
+3. In the Discord desktop app, open **User Settings > Advanced** and enable **Developer Mode**. Right-click your server icon, choose **Copy Server ID**, then paste the number into the Setup Wizard or Discord settings. A Guild ID is a Server ID. To accept requests in only one text channel, right-click that channel and choose **Copy Channel ID**. Otherwise leave Text Channel ID blank.
 4. Save to connect and register the guild commands. Use `/songrequest query:<song title or track URL>` or `/songqueue`. Replies are visible to the command author. Discord audio plays on the streaming PC through Electron.
 
 Change **Request Slash Command** in Discord settings or the Setup Wizard to use a name such as `/sr`. Clear the field and save to restore `/songrequest`.
@@ -116,12 +152,12 @@ Keep Discord's own speaker output separate from the dedicated music cable to avo
 
 ## Get a YouTube Data API key
 
-Use a key for YouTube Live Chat requests, official YouTube search, or Music Only filtering.
+Use a key for YouTube Live Chat requests, official YouTube search, or Music Only filtering. You can skip this setup for basic playback and search. A Google account is required to create a key; the API uses a usage quota.
 
-1. Create or select a project in the [Google Cloud Console](https://console.cloud.google.com/).
-2. Open **APIs & Services → Library**, find **YouTube Data API v3**, and select **Enable**.
-3. Open **APIs & Services → Credentials → Create credentials → API key**. Edit the key, choose **Restrict key** under **API restrictions**, select **YouTube Data API v3**, and save.
-4. Copy the key into **Settings → Playback → YouTube**, save, and restart. [Google's YouTube API setup guide](https://developers.google.com/youtube/data/guides/authentication)
+1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/). Select the project menu at the top, choose **New Project**, name it Song Request Player and create it. Select your new project.
+2. Open **APIs & Services > Library**, search for **YouTube Data API v3**, select the matching result and choose **Enable**.
+3. Open **APIs & Services > Credentials > Create credentials > API key**. Do not create an OAuth Client ID or a service account. Copy the new key, edit it, choose **Restrict key** under **API restrictions**, select only **YouTube Data API v3**, and save.
+4. Paste your key into the YouTube step of the Setup Wizard or **Settings > Playback > YouTube**, save, and restart. Keep the key private. [Google's YouTube API setup guide](https://developers.google.com/youtube/data/guides/authentication)
 
 ## Connect YouTube Live Chat
 
@@ -195,9 +231,9 @@ In Twitch, use `!sr help` or `!songqueue services` to see enabled services and r
 | Spotify | Individual `open.spotify.com/track/...` link, or title and artist with Spotify connected | Spotify tracks and exported playlists play in the Spotify app. For in-app playback, choose an authorized YouTube link, SoundCloud link, or local audio file. Spotify [restricts broadcasting through its platform](https://developer.spotify.com/policy). |
 | Local file | Host picks an audio file from the desktop | Chromium's audio player. WAV or MP3 is a simple option for testing. |
 
-If a provider blocks autoplay, use its visible play button. Use **Retry Playback** after an error or **Skip** to advance the queue. **Move Up** and **Remove** apply to waiting requests. The same link cannot be queued twice. Set queue size, per-viewer count, and cooldown in **Settings → Requests → Request Limits**.
+If a provider blocks autoplay, use its visible play button. Use **Retry Playback** after an error or **Next Track** to advance the queue. **Move Up** and **Remove** apply to waiting requests. The same link cannot be queued twice. Set queue size, per-viewer count, and cooldown in **Settings → Requests → Request Limits**.
 
-If the embedded YouTube player reports [error 101 or 150](https://developers.google.com/youtube/iframe_api_reference#onError), you can use **Use Link** with an embeddable YouTube or SoundCloud link, or choose **Choose Audio File**. The replacement keeps the original requester's place in the queue. Select **Skip** to continue without a replacement.
+If the embedded YouTube player reports [error 101 or 150](https://developers.google.com/youtube/iframe_api_reference#onError), you can use **Use Link** with an embeddable YouTube or SoundCloud link, or choose **Choose Audio File**. The replacement keeps the original requester's place in the queue. Select **Next Track** to continue without a replacement.
 
 To select a result automatically, open **Settings → Playback → Spotify**, set **Spotify to YouTube** to **Auto-Pick a Close Match**, and save. New Spotify links can be converted before they enter the queue, and unmatched requests get another attempt when they become current. Twitch and Discord confirmations identify conversions made during intake. If a version is selected later, a follow-up is sent when the original chat session can still receive it. Other results remain available to review. Automatic selection respects the chat request content filters.
 
@@ -221,7 +257,9 @@ If you create your own Spotify developer app for this setup, its owner needs act
 
 ## Create a Spotify playlist
 
-1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), select **Create app**, enter a name and description, and select **Web API**. Add `http://127.0.0.1:43827/spotify/callback` to **Redirect URIs** and save. For an app in Spotify Development Mode, the owner needs active Premium and other signing-in accounts must be allowed in the dashboard.
+You are registering an app in Spotify so it knows what is asking for access. This does not require writing code.
+
+1. Sign in to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), select **Create app**, and enter a name (for example, Song Request Player) and description. Choose **Web API** if asked. In **Redirect URIs**, add `http://127.0.0.1:43827/spotify/callback` (or use **Copy Redirect URI** in the Setup Wizard). This is the return address Spotify uses to complete sign-in on your own computer; copy it exactly. Accept the developer terms and save. In Spotify Development Mode, the owner needs active Premium, and any other signing-in accounts must be allowed in the dashboard.
 2. Open the app's **Settings** in the Spotify dashboard and copy its **Client ID**. Enter it in **Settings → Connections → Spotify** in Song Request Player, save, then restart. Choose **Connect Spotify** in Settings > Connections and authorize in your browser. Your encrypted Spotify sign-in is saved and can be reused after disconnecting or restarting. A Client Secret is unnecessary.
 3. Choose **Create Spotify Playlist** to save a private playlist with the current and waiting Spotify tracks in order. An original Spotify track is included if you substituted another source for in-app playback. The export reports skipped requests without Spotify tracks. Choose **Open Spotify Playlist**, then press Play in Spotify.
 
@@ -235,7 +273,7 @@ The Windows installer includes everything this mode needs.
 
 In **Settings → Playback → YouTube → Playback Method**, select **yt-dlp Audio**, save, and restart. Add a YouTube URL or search by song title, then select **Start Playback**. While a song plays, the app prepares the next queued track if it is from YouTube. If that file is ready in time, playback can start as soon as the queue advances. Preloading follows queue changes and discards audio for displaced requests. OBS can capture the app's audio.
 
-This mode plays recorded audio up to one hour and 32 MB per track. If a download fails, select **Retry Playback** or **Skip**. You can switch back to **Embedded Player** in Settings.
+This mode plays recorded audio up to one hour and 32 MB per track. If a download fails, select **Retry Playback** or **Next Track**. You can switch back to **Embedded Player** in Settings.
 
 ## Normalize playback volume
 

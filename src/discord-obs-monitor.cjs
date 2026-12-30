@@ -22,6 +22,7 @@ function openObsConnection(
   function finish(error, retry = true) {
     if (ended) return;
     ended = true;
+    error.retry = retry;
     identified = false;
     clearTimeout(handshakeTimer);
     clearTimeout(pending?.timer);
@@ -231,7 +232,7 @@ function createDiscordObsMonitor({
     } catch (failure) {
       error = failure.message;
       status = "";
-      schedule();
+      if (failure.retry !== false) schedule();
     } finally {
       connection?.close();
       busy = false;

@@ -58,6 +58,8 @@ function createObsAudioRelay(
       return;
     }
     server.handleUpgrade(request, socket, head, (connection) => {
+      // Even a rejected duplicate can emit an error during the close handshake.
+      connection.on("error", () => connection.terminate());
       if (peers[role]) {
         connection.close(1013, "Audio source already connected");
         return;
@@ -66,7 +68,6 @@ function createObsAudioRelay(
       peers[role] = connection;
       responsive.add(connection);
       connection.on("pong", () => responsive.add(connection));
-      connection.on("error", () => connection.terminate());
       connection.on("close", () => {
         if (peers[role] !== connection) return;
         peers[role] = null;

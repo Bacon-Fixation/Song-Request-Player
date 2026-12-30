@@ -8,6 +8,7 @@
     <script src="normalization.js" defer></script>
     <script src="stream-audio.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="hotkey-capture.js" defer></script>
     <script src="settings.js" defer></script>
     <script src="help.js" defer></script>
   </head>
@@ -66,6 +67,10 @@
         </button>
       </div>
       <div id="player-panel" role="tabpanel" aria-labelledby="player-tab">
+        <div id="setup-shortcut" class="setup-shortcut" hidden>
+          <p><strong>New here?</strong> Connect your chat accounts with the step-by-step Setup Wizard, or play a song without signing in.</p>
+          <button type="button" id="open-setup-wizard">Open Setup Wizard</button>
+        </div>
         <p id="notice" role="alert" hidden></p>
         <p
           id="queue-recovery"
@@ -127,10 +132,11 @@
               </div>
             </div>
             <div class="transport">
+              <button type="button" id="previous" title="Replay the previous track" disabled>Previous Track</button>
               <button type="button" class="primary" id="play" disabled>
                 Start Playback
               </button>
-              <button type="button" id="skip" disabled>Skip</button>
+              <button type="button" id="skip" title="Skip to the next track" disabled>Next Track</button>
               <button
                 type="button"
                 id="mute-host"
@@ -371,7 +377,7 @@
                   hidden
                 ></p>
                 <label
-                  >Channel
+                  >Twitch Channel Username
                   <input
                     name="TWITCH_CHANNEL"
                     type="text"
@@ -413,7 +419,7 @@
                 ></p>
                 <div class="settings-fields settings-fields-compact">
                   <label
-                    >Guild ID
+                    >Server ID (Guild ID)
                     <input
                       name="DISCORD_GUILD_ID"
                       type="text"
@@ -421,7 +427,7 @@
                       spellcheck="false"
                   /></label>
                   <label
-                    >Channel ID (Optional)
+                    >Text Channel ID (Optional)
                     <input
                       name="DISCORD_CHANNEL_ID"
                       type="text"
@@ -1078,6 +1084,42 @@
             </div>
             <div id="settings-playback" class="settings-grid" hidden>
               <div class="settings-stack">
+                <section aria-labelledby="playback-hotkey-settings">
+                  <h2 id="playback-hotkey-settings">Playback Hotkeys</h2>
+                  <p class="muted">Control the player even when OBS or another app is in focus. Select Change, then press the keys you want to use.</p>
+                  <div class="hotkey-row" data-hotkey="HOTKEY_PLAY_PAUSE">
+                    <strong>Play / Pause</strong>
+                    <input type="hidden" name="HOTKEY_PLAY_PAUSE" />
+                    <div class="hotkey-binding">
+                      <output data-hotkey-value>Not assigned</output>
+                      <button type="button" data-hotkey-change aria-label="Change Play / Pause hotkey">Change</button>
+                      <button type="button" data-hotkey-clear aria-label="Clear Play / Pause hotkey">Clear</button>
+                    </div>
+                    <span class="muted" data-hotkey-status id="hotkey-play-pause-status" aria-live="polite"></span>
+                  </div>
+                  <div class="hotkey-row" data-hotkey="HOTKEY_NEXT">
+                    <strong>Next Track</strong>
+                    <input type="hidden" name="HOTKEY_NEXT" />
+                    <div class="hotkey-binding">
+                      <output data-hotkey-value>Not assigned</output>
+                      <button type="button" data-hotkey-change aria-label="Change Next Track hotkey">Change</button>
+                      <button type="button" data-hotkey-clear aria-label="Clear Next Track hotkey">Clear</button>
+                    </div>
+                    <span class="muted" data-hotkey-status id="hotkey-next-status" aria-live="polite"></span>
+                  </div>
+                  <div class="hotkey-row" data-hotkey="HOTKEY_PREVIOUS">
+                    <strong>Previous Track</strong>
+                    <input type="hidden" name="HOTKEY_PREVIOUS" />
+                    <div class="hotkey-binding">
+                      <output data-hotkey-value>Not assigned</output>
+                      <button type="button" data-hotkey-change aria-label="Change Previous Track hotkey">Change</button>
+                      <button type="button" data-hotkey-clear aria-label="Clear Previous Track hotkey">Clear</button>
+                    </div>
+                    <span class="muted" data-hotkey-status id="hotkey-previous-status" aria-live="polite"></span>
+                  </div>
+                  <button type="button" id="hotkey-reset-defaults">Reset to Defaults</button>
+                  <p class="muted">Select Save Settings to activate changes. Clear disables a shortcut. If a shortcut is unavailable, try another combination.</p>
+                </section>
                 <section aria-labelledby="fallback-playlist-settings">
                   <h2 id="fallback-playlist-settings">Fallback Playlists</h2>
                   <fieldset id="fallback-playlist-options">
@@ -1310,7 +1352,7 @@
                     </select>
                   </label>
                   <label
-                    >API Key (Optional)
+                    >YouTube Data API Key (Optional)
                     <input
                       name="YOUTUBE_API_KEY"
                       type="password"
@@ -1756,12 +1798,25 @@
         <div class="help-content">
           <section class="setup" aria-labelledby="setup-heading">
             <h2 id="setup-heading">Setup Wizard</h2>
-            <p class="muted">
-              Choose a service to get its credentials and save them here. You
-              can skip any service. Saved tokens and Spotify sign-in are
-              encrypted on this computer. Manage saved connections independently
-              in Settings > Connections.
+            <p>
+              New to API keys and tokens? You do not need to know how to code.
+              Follow the instructions for the services you want to use, then
+              copy and paste the requested information into this app.
             </p>
+            <div class="setup-guide">
+              <strong>Start with what you need</strong>
+              <ul>
+                <li>Playing local files or basic YouTube links: no account setup required.</li>
+                <li>Taking song requests from chat: set up Twitch, Discord or YouTube Live Chat.</li>
+                <li>Searching Spotify or creating Spotify playlists: set up Spotify.</li>
+              </ul>
+              <p class="muted">You can skip any service and return later. Skip does not save changes on that step.</p>
+            </div>
+            <details class="setup-basics">
+              <summary>What are API keys, tokens and IDs?</summary>
+              <p>An API lets the player communicate with another service. An <strong>API key</strong> identifies your app to that service. An <strong>access token</strong> is like a temporary password that grants access to an account or bot. An <strong>ID</strong> identifies an app, server or channel; it is not a password.</p>
+              <p>Keep keys, tokens and client secrets private. Never paste them into chat, screenshots or public repositories. The player encrypts saved keys, tokens and Spotify sign-in on this computer.</p>
+            </details>
             <nav class="setup-steps" aria-label="Setup steps">
               <button type="button" data-step="spotify" aria-current="step">
                 Spotify
@@ -1773,50 +1828,47 @@
             </nav>
             <form id="setup-form" autocomplete="off">
               <fieldset class="setup-step" data-provider="spotify" disabled>
-                <legend>Spotify App and Client ID</legend>
+                <legend>Connect Spotify (Optional)</legend>
+                <p>Use this connection to search Spotify and create playlists. You are registering your own small Spotify application so the player can request permission to use Spotify. No programming is involved.</p>
+                <p class="muted"><strong>Before you start:</strong> you need a Spotify account with active Premium to own the developer app. You can skip this step if you only want to submit public Spotify track links.</p>
+                <div class="setup-copy">
+                  <div><strong>Redirect URI (return address)</strong><code id="setup-spotify-uri"></code></div>
+                  <button type="button" id="copy-spotify-uri" disabled>
+                    Copy Redirect URI
+                  </button>
+                </div>
                 <ol>
                   <li>
-                    Open the
+                    <strong>Register the app.</strong> Open the
                     <button
                       type="button"
                       class="help-link"
                       data-help-link="spotify"
                     >
                       Spotify Developer Dashboard</button
-                    >. Create an app and select <strong>Web API</strong>.
+                    > and sign in. Select <strong>Create app</strong>. Enter a name such as Song Request Player and a description such as My stream song requests. Choose <strong>Web API</strong> if asked.
                   </li>
                   <li>
-                    Add the redirect URI below under
-                    <strong>Redirect URIs</strong> and save it. Use the full
-                    address including the port and path.
+                    <strong>Tell Spotify where to return you.</strong> Select <strong>Copy Redirect URI</strong> above, then paste the entire address into Spotify's <strong>Redirect URIs</strong> field. Add it to the list, accept the developer terms, and save. This address returns your sign-in to the player running on your own computer.
                   </li>
                   <li>
-                    Open the app's <strong>Settings</strong> and paste its
-                    <strong>Client ID</strong> below. The player uses Spotify
-                    sign-in without a client secret.
+                    <strong>Copy your Client ID.</strong> Open your new app in the Spotify dashboard and look for <strong>Client ID</strong> on its overview or Settings page. Copy it and paste it below. The ID identifies your new application; do not copy the Client Secret.
+                  </li>
+                  <li>
+                    <strong>Finish connecting.</strong> Click Save and Continue. On the Finish step, click Restart App if prompted. Return to Help, open Finish and click Connect Spotify. A browser will open for you to approve access.
                   </li>
                 </ol>
-                <div class="setup-copy">
-                  <code id="setup-spotify-uri"></code>
-                  <button type="button" id="copy-spotify-uri" disabled>
-                    Copy Redirect URI
-                  </button>
-                </div>
                 <p class="muted">
-                  A Spotify Development Mode app needs an owner with active
-                  Premium. Add other signing-in accounts under
-                  <strong>User Management</strong>. Choose
-                  <strong>Skip</strong> to use public track links without
-                  signing in. See
-                  <strong>Spotify API Access and Premium</strong> below.
+                  If a different Spotify account will sign in, add that account in your developer app's <strong>User Management</strong>. The connection does not stream full Spotify audio into the player; Spotify playback happens in the Spotify app. See <strong>Spotify API Access and Premium</strong> below for more information.
                 </p>
                 <label
-                  >Client ID
+                  >Spotify Client ID
                   <input
                     name="SPOTIFY_CLIENT_ID"
                     type="text"
                     maxlength="32"
                     spellcheck="false"
+                    placeholder="Paste the Client ID from Spotify"
                     required
                 /></label>
               </fieldset>
@@ -1826,43 +1878,38 @@
                 hidden
                 disabled
               >
-                <legend>Discord Bot and Server</legend>
+                <legend>Connect Discord for Song Requests</legend>
+                <p>The player uses a Discord bot (a separate automated account) to receive slash commands such as <code>/songrequest</code> from members of your server.</p>
+                <p class="muted"><strong>Before you start:</strong> sign in to Discord with an account that can add apps to the server you want to use. You do not need a Discord user token.</p>
                 <ol>
                   <li>
-                    Open the
+                    <strong>Create your bot.</strong> Open the
                     <button
                       type="button"
                       class="help-link"
                       data-help-link="discord"
                     >
                       Discord Developer Portal</button
-                    >, create an application, then open its
-                    <strong>Bot</strong> page. Use
-                    <strong>Reset Token</strong> to generate a bot token if you
-                    need one. Resetting invalidates the previous token.
+                    > and select <strong>New Application</strong>. Give it a name, such as Song Request Player, then create it. Select <strong>Bot</strong> in the left menu.
                   </li>
                   <li>
-                    In <strong>Installation</strong>, enable
-                    <strong>Guild Install</strong>. Select
-                    <strong>Discord Provided Link</strong> and add the
-                    <code>bot</code> and
-                    <code>applications.commands</code> scopes under Guild
-                    Install. Open the install link and add the bot to your
-                    server. This app uses slash commands with the Guilds intent,
-                    so you can leave privileged intents off.
+                    <strong>Get the Bot Token.</strong> On the Bot page, select <strong>Reset Token</strong> if you do not already have a token for this bot. Confirm and copy the new token into the Bot Token field below. Treat it like the bot's password. Resetting an existing bot token makes its old token stop working. Leave privileged gateway intents off for this player.
                   </li>
                   <li>
-                    In Discord, open
+                    <strong>Invite the bot to your server.</strong> In the Developer Portal, open <strong>Installation</strong>. Enable <strong>Guild Install</strong> (installation on a server) and select <strong>Discord Provided Link</strong>. Under Guild Install's default settings, add <code>bot</code> and <code>applications.commands</code> to the Scopes list. These give the bot access and allow slash commands. If asked for bot permissions, select only what it needs, such as View Channel and Send Messages; Administrator is not needed. Save changes, copy the install link and open it in your browser. Select your server and authorize the bot.
+                  </li>
+                  <li>
+                    <strong>Find your Server ID.</strong> In the Discord desktop app, open
                     <strong>User Settings → Advanced</strong> and enable
-                    <strong>Developer Mode</strong>. Right-click your server for
-                    <strong>Copy Server ID</strong>. For a dedicated request
-                    channel, right-click it for
-                    <strong>Copy Channel ID</strong>.
+                    <strong>Developer Mode</strong>. Right-click your server's icon in the left sidebar and choose <strong>Copy Server ID</strong>. Paste that number below. If you only want requests in one text channel, right-click that channel, choose <strong>Copy Channel ID</strong> and paste it into the optional field. A Guild ID is the same thing as a Server ID.
+                  </li>
+                  <li>
+                    <strong>Save and test.</strong> Keep the default slash command names unless you want to change them. Click Save and Continue. After the bot connects, type <code>/songrequest</code> or <code>/songqueue</code> in Discord and select the bot's command from the menu.
                   </li>
                 </ol>
                 <div class="setup-fields">
                   <label
-                    >Bot Token
+                    >Bot Token (private)
                     <input
                       name="DISCORD_BOT_TOKEN"
                       type="password"
@@ -1873,7 +1920,7 @@
                       required
                   /></label>
                   <label
-                    >Guild ID
+                    >Server ID (Guild ID)
                     <input
                       name="DISCORD_GUILD_ID"
                       type="text"
@@ -1881,10 +1928,11 @@
                       maxlength="20"
                       pattern="[0-9]{17,20}"
                       title="A 17 to 20 digit server ID"
+                      placeholder="Paste the copied server number"
                       required
                   /></label>
                   <label
-                    >Channel ID (Optional)
+                    >Text Channel ID (Optional)
                     <input
                       name="DISCORD_CHANNEL_ID"
                       type="text"
@@ -1892,9 +1940,10 @@
                       maxlength="20"
                       pattern="[0-9]{17,20}"
                       title="A 17 to 20 digit channel ID"
+                      placeholder="Leave blank for all server text channels"
                   /></label>
                   <label
-                    >Request Slash Command
+                    >Song Request Command (Default: /songrequest)
                     <input
                       name="DISCORD_REQUEST_COMMAND"
                       type="text"
@@ -1903,7 +1952,7 @@
                       spellcheck="false"
                   /></label>
                   <label
-                    >Queue Slash Command
+                    >Queue Command (Default: /songqueue)
                     <input
                       name="DISCORD_QUEUE_COMMAND"
                       type="text"
@@ -1919,35 +1968,41 @@
                 hidden
                 disabled
               >
-                <legend>Twitch Bot and Channel</legend>
+                <legend>Connect Twitch for Song Requests</legend>
+                <p>The player needs permission to read requests in your Twitch chat and send replies. A Twitch User Access Token grants those permissions without sharing your Twitch password.</p>
+                <p class="muted"><strong>Before you start:</strong> decide which Twitch account should send replies. Use your main streaming account if you want Channel Point requests; a separate bot account is optional for chat-only requests.</p>
                 <ol>
                   <li>
-                    Open
+                    <strong>Open the token generator.</strong> Open
                     <button
                       type="button"
                       class="help-link"
                       data-help-link="twitch-token-generator"
                     >
                       TwitchTokenGenerator</button
-                    >, a third-party tool, and choose
-                    <strong>Custom Scope Token</strong>. Review the permissions
-                    before authorizing.
+                    >, an independent third-party tool, and choose <strong>Custom Scope Token</strong>. If you are already on the token page, continue to the permissions list. You do not need to enter a Client ID or Client Secret when using its shared app. Review the site and permissions before authorizing; use it only if you trust it.
                   </li>
                   <li>
-                    Select <code>user:read:chat</code> and
-                    <code>user:write:chat</code>. For Channel Point requests,
-                    also select <code>channel:read:redemptions</code> and
-                    authorize as the broadcaster.
+                    <strong>Choose the permissions (scopes).</strong> Enable only the permissions you need:
+                    <ul class="setup-permissions">
+                      <li><code>user:read:chat</code> — read chat messages.</li>
+                      <li><code>user:write:chat</code> — send confirmation messages.</li>
+                      <li><code>channel:read:redemptions</code> — also select this if viewers will use Channel Points to request songs.</li>
+                      <li><code>moderation:read</code> and <code>channel:read:vips</code> — optional for moderator and VIP request limits on Channel Point rewards.</li>
+                    </ul>
                   </li>
                   <li>
-                    Generate and copy the Access Token. Paste it below, along
-                    with your stream channel's login. Keep the token private.
-                    For chat only, authorize using the account that will reply
-                    in chat.
+                    <strong>Authorize Twitch.</strong> Select Generate Token and check the Twitch account shown on the permission screen. For Channel Points, this must be the broadcaster (your streaming account). Approve the selected permissions. When the generator returns, copy the <strong>Access Token</strong>, not the Refresh Token or Client ID. Paste it below and keep it private.
+                  </li>
+                  <li>
+                    <strong>Enter your Twitch channel name.</strong> Enter the username from your own channel address, such as <code>my_channel_name</code>, not the bot account's name, full channel URL or numerical user ID. Keep the default commands if you are unsure.
+                  </li>
+                  <li>
+                    <strong>Save and test.</strong> Click Save and Continue. Once Twitch is connected, try the request command in your channel's chat. To use Channel Points, return to Settings &gt; Twitch Rewards, select Load Rewards, choose your text-input reward and enable Reward Requests.
                   </li>
                 </ol>
                 <p class="muted">
-                  If you prefer your own Twitch developer application, use the
+                  Advanced alternative: if you prefer your own Twitch developer application, use the
                   <button
                     type="button"
                     class="help-link"
@@ -1963,21 +2018,22 @@
                   >
                     Twitch CLI
                   </button>
-                  to obtain a user access token with the same scopes.
+                  to obtain a user access token with the same scopes. If Twitch later rejects an expired or revoked token, generate a replacement.
                 </p>
                 <div class="setup-fields">
                   <label
-                    >Channel
+                    >Your Twitch Channel Username
                     <input
                       name="TWITCH_CHANNEL"
                       type="text"
                       maxlength="26"
                       pattern="#?[A-Za-z0-9_]{1,25}"
                       spellcheck="false"
+                      placeholder="Your channel username"
                       required
                   /></label>
                   <label
-                    >Twitch User Access Token
+                    >Twitch User Access Token (private)
                     <input
                       name="TWITCH_OAUTH_TOKEN"
                       type="password"
@@ -1988,7 +2044,7 @@
                       required
                   /></label>
                   <label
-                    >Request Command
+                    >Song Request Command (Default: !sr)
                     <input
                       name="TWITCH_REQUEST_COMMAND"
                       type="text"
@@ -1996,7 +2052,7 @@
                       spellcheck="false"
                   /></label>
                   <label
-                    >Queue Command
+                    >Queue Command (Default: !songqueue)
                     <input
                       name="TWITCH_QUEUE_COMMAND"
                       type="text"
@@ -2011,33 +2067,39 @@
                 hidden
                 disabled
               >
-                <legend>YouTube API Key and Live Chat</legend>
+                <legend>Set Up YouTube (Optional API Key)</legend>
+                <p>A YouTube API key lets the player use Google's official video search and check video information. You also need a key to receive requests from YouTube Live Chat. Basic playback and searching for songs can work without a key.</p>
+                <p class="muted"><strong>Before you start:</strong> you need a Google account. The API has a usage quota; you do not need to create an OAuth client or download a credentials file for this setup.</p>
                 <ol>
                   <li>
-                    Open
+                    <strong>Create a Google Cloud project.</strong> Open
                     <button
                       type="button"
                       class="help-link"
                       data-help-link="google"
                     >
                       Google Cloud Console</button
-                    >, select a project, and enable YouTube Data API v3.
+                    > and sign in. Use the project selector at the top of the page, choose New Project, name it Song Request Player and create it. Make sure that project is selected before continuing.
                   </li>
                   <li>
-                    Under APIs &amp; Services > Credentials create an API key
-                    and restrict it to YouTube Data API v3. Paste it below. For
-                    live chat requests, enter the URL or ID of the current
-                    livestream.
+                    <strong>Enable the YouTube service.</strong> In your project, open <strong>APIs &amp; Services &gt; Library</strong>. Search for <strong>YouTube Data API v3</strong>, open the result and select Enable.
                   </li>
                   <li>
-                    Save and restart to apply the API key for YouTube search and
-                    playback checks. Live chat can be connected or disconnected
-                    in Settings > Connections.
+                    <strong>Create your key.</strong> Open <strong>APIs &amp; Services &gt; Credentials</strong>. Select Create Credentials, then API Key. Copy the key or open its details to view it. Do not choose OAuth Client ID or Service Account.
+                  </li>
+                  <li>
+                    <strong>Limit what the key can access.</strong> Edit the key and under API restrictions select Restrict Key. Choose only YouTube Data API v3 and save. For a desktop app, leave Application restrictions set to None unless you have a suitable restriction for your computer. Paste the key into the private field below.
+                  </li>
+                  <li>
+                    <strong>Choose whether to use Live Chat.</strong> If viewers will request songs on YouTube, copy the link to the specific live broadcast from YouTube and paste it below. Leave this field blank if you only want search and video checks. A channel's homepage is not a broadcast link; update the link when a new broadcast has a different video ID.
+                  </li>
+                  <li>
+                    <strong>Save and restart.</strong> Click Save and Continue, then Restart App when prompted on the Finish step. If you configured Live Chat, check for Connected while your broadcast is available. Requests appear in the player without a chat reply.
                   </li>
                 </ol>
                 <div class="setup-fields">
                   <label
-                    >API Key
+                    >YouTube Data API Key (private)
                     <input
                       name="YOUTUBE_API_KEY"
                       type="password"
@@ -2047,7 +2109,7 @@
                       required
                   /></label>
                   <label
-                    >Livestream URL (Optional)
+                    >Specific Livestream Link or Video ID (Optional)
                     <input
                       name="YOUTUBE_LIVE_VIDEO"
                       type="text"
@@ -2057,7 +2119,7 @@
                   /></label>
                 </div>
                 <p class="muted">
-                  Skip if you only need keyless YouTube playback and search.
+                  Skip if you only need basic YouTube playback and search. You can create a key later if you want Live Chat or Music Only filtering.
                 </p>
               </fieldset>
               <section
@@ -2066,6 +2128,7 @@
                 hidden
               >
                 <h2 id="finish-heading">Check Your Setup</h2>
+                <p>Only the services you chose need to be connected. It is okay for an unused service to show Not set up.</p>
                 <ul class="setup-summary">
                   <li>
                     <strong>Spotify</strong>
@@ -2096,22 +2159,19 @@
                     </button>
                   </li>
                 </ul>
-                <p class="muted">
-                  Twitch and Discord connect when saved unless you previously
-                  disconnected them. Reconnect here or in Settings > Connections
-                  without entering credentials again. Test Discord with
-                  <code data-queue-platform="discord">/songqueue</code> and
-                  Twitch with
-                  <code data-queue-platform="twitch">!songqueue</code>. After
-                  restarting for a Spotify Client ID change, connect Spotify
-                  here or under Settings → Connections.
-                </p>
+                <ol class="setup-finish-list">
+                  <li>If <strong>Restart App</strong> is shown, restart first. Your saved settings will still be there. Return to Help &gt; Finish.</li>
+                  <li>Twitch and Discord connect automatically unless previously disconnected. For Spotify, click <strong>Connect Spotify</strong> and approve the browser sign-in. Use Retry if a connection failed or Set Up if required information is missing.</li>
+                  <li>In Discord, try <code data-queue-platform="discord">/songqueue</code>. In Twitch chat, try <code data-queue-platform="twitch">!songqueue</code>. For YouTube Live Chat, test a request in your live broadcast's chat.</li>
+                  <li>Go back to Player, enable <strong>Accept Chat Requests</strong> if needed, and add a track or audio file to test playback. Select Start Playback when ready.</li>
+                </ol>
+                <p class="muted">If a connection fails, check that you copied the right value and did not include extra spaces. Use Settings &gt; Connections to reconnect without entering saved keys or tokens again.</p>
               </section>
               <div class="settings-actions">
                 <button type="submit" id="setup-save" class="primary" disabled>
                   Save and Continue
                 </button>
-                <button type="button" id="setup-next">Skip</button>
+                <button type="button" id="setup-next">Skip for Now</button>
                 <button type="button" id="setup-restart" hidden>
                   Restart App
                 </button>
@@ -2125,6 +2185,16 @@
               hidden
             ></p>
           </section>
+          <details>
+            <summary>Previous Track and Playback Hotkeys</summary>
+            <p>Use <strong>Previous Track</strong> on the Player tab to replay a song from the last 50 tracks the player advanced past. An interrupted request returns to the front of the queue, and <strong>Next Track</strong> continues playback. Fallback songs can also be replayed, but waiting requests take priority.</p>
+            <ol>
+              <li>Open <strong>Settings &gt; Playback &gt; Playback Hotkeys</strong>.</li>
+              <li>The default shortcuts are <code>Ctrl+Alt+P</code>, <code>Ctrl+Alt+Right</code>, and <code>Ctrl+Alt+Left</code>. Select <strong>Change</strong> and press your desired keys together, then release them. Press Escape or select Cancel to keep the original shortcut.</li>
+              <li>Select <strong>Save Settings</strong>. Active shortcuts work even when another app is in focus. Use Clear to disable a shortcut or Reset to Defaults to restore the original three.</li>
+            </ol>
+            <p>If a shortcut is unavailable, try another combination. These controls operate this player, not playback inside the separate Spotify application.</p>
+          </details>
           <details>
             <summary>Connect, Disconnect, and Manage Services</summary>
             <p>
@@ -2636,5 +2706,13 @@
         </div>
       </section>
     </main>
+    <dialog id="hotkey-capture-dialog" aria-labelledby="hotkey-capture-title" aria-describedby="hotkey-capture-prompt">
+      <h2 id="hotkey-capture-title">Change Hotkey</h2>
+      <p id="hotkey-capture-prompt" role="status" aria-live="polite">Preparing to record...</p>
+      <p class="muted">Use a modifier (Ctrl, Alt, Shift, or Windows key) with another key, or a function or media key on its own. Press Esc to cancel.</p>
+      <div class="settings-actions">
+        <button type="button" id="hotkey-capture-cancel" autofocus>Cancel</button>
+      </div>
+    </dialog>
   </body>
 </html>

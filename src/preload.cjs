@@ -5,6 +5,7 @@ const actions = [
   "state",
   "start",
   "advance",
+  "previous",
   "remove",
   "moveUp",
   "volume",
@@ -22,6 +23,8 @@ const actions = [
   "setRequestsOpen",
   "playbackStarted",
   "settings",
+  "beginHotkeyCapture",
+  "endHotkeyCapture",
   "listTwitchRewards",
   "saveSettings",
   "importSettings",
@@ -58,5 +61,8 @@ const api = Object.fromEntries(
 );
 api.onState = (callback) => {
   ipcRenderer.on("queue:state", (_event, state) => callback(state));
+};
+api.onHotkey = (callback) => {
+  ipcRenderer.on("queue:hotkey", (_event, action) => callback(action));
 };
 contextBridge.exposeInMainWorld("songs", api);

@@ -1,6 +1,7 @@
 const { connectionDefaults } = require("./service-connections.cjs");
 const fs = require("node:fs/promises");
-const { basename, dirname, join, resolve } = require("node:path");
+const { basename, dirname, join } = require("node:path");
+const { protectedDataFiles, exportDestination } = require("./export-destination.cjs");
 const { randomUUID } = require("node:crypto");
 const { parseEnv } = require("node:util");
 const { rewardIdPattern } = require("./twitch-rewards.cjs");
@@ -25,8 +26,10 @@ const {
 } = require("./chat-queue.cjs");
 
 const { parsePlaylist } = require("./fallback-playlist.cjs");
+const { hotkeyDefaults, normalizeHotkey, validateHotkeys } = require("./playback-hotkeys.cjs");
 
 const playbackDefaults = {
+  ...hotkeyDefaults,
   FALLBACK_PLAYLISTS: [],
   FALLBACK_PLAYLIST_URL: "",
   FALLBACK_PLAYLIST_SHUFFLE: "off",
@@ -158,6 +161,10 @@ function normalize(values, names) {
   for (const name of names) {
     if (!Object.hasOwn(values, name)) continue;
     const raw = values[name];
+    if (Object.hasOwn(hotkeyDefaults, name)) {
+      result[name] = normalizeHotkey(raw);
+      continue;
+    }
     if (name === "FALLBACK_PLAYLISTS") {
       result[name] = normalizePlaylists(raw);
       continue;
@@ -364,6 +371,7 @@ function normalize(values, names) {
 function mergeSettings(values, patch, names) {
   const normalized = normalize(patch, names);
   const next = { ...values, ...normalized };
+  validateHotkeys(next);
   const active = next.FALLBACK_PLAYLIST_URL;
   if (
     active &&
@@ -582,24 +590,16 @@ async function openSettings(
   }
 
   async function exportFile(destination, includeCredentials) {
-    const pathKey = (path) =>
-      process.platform === "win32"
-        ? resolve(path).toLowerCase()
-        : resolve(path);
-    if (
-      pathKey(destination) === pathKey(file) ||
-      pathKey(destination) === pathKey(join(dirname(file), "queue.json")) ||
-      basename(destination).toLowerCase() === ".env"
-    ) {
-      throw new Error("Choose a separate JSON file for the settings export.");
-    }
+    const target = await exportDestination(destination,
+      [file, ...protectedDataFiles(dirname(file))],
+      "Choose a separate JSON file for the settings export.");
     const backup = { format: backupFormat, version: 1, settings: values };
     if (includeCredentials) {
       backup.credentials = Object.fromEntries(
         credentialNames.map((name) => [name, credentials[name] || ""]),
       );
     }
-    await writeJson(destination, backup);
+    await writeJson(target, backup);
   }
 
   return { runtime, view, save, importFile, exportFile };

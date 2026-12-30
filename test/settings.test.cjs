@@ -29,6 +29,43 @@ async function fixture(t) {
   };
 }
 
+test("playback shortcuts persist, normalize, reject duplicates, and clear", async (t) => {
+  const { open } = await fixture(t);
+  const settings = await open();
+  assert.equal(settings.runtime().HOTKEY_PLAY_PAUSE, "Ctrl+Alt+P");
+  assert.equal(settings.runtime().HOTKEY_NEXT, "Ctrl+Alt+Right");
+  assert.equal(settings.runtime().HOTKEY_PREVIOUS, "Ctrl+Alt+Left");
+  await settings.save({ settings: {
+    HOTKEY_PLAY_PAUSE: "alt + control + p",
+    HOTKEY_NEXT: "F10",
+    HOTKEY_PREVIOUS: "MediaPreviousTrack",
+  } });
+  const reopened = await open();
+  assert.equal(reopened.runtime().HOTKEY_PLAY_PAUSE, "Ctrl+Alt+P");
+  assert.equal(reopened.runtime().HOTKEY_NEXT, "F10");
+  assert.equal(reopened.runtime().HOTKEY_PREVIOUS, "MediaPreviousTrack");
+  await assert.rejects(reopened.save({ settings: { HOTKEY_NEXT: "Alt+Ctrl+P" } }), /different shortcuts/);
+  await assert.rejects(reopened.save({ settings: { HOTKEY_NEXT: "P" } }), /Choose a shortcut/);
+  await reopened.save({ settings: { HOTKEY_NEXT: "" } });
+  assert.equal((await open()).runtime().HOTKEY_NEXT, "");
+});
+
+test("upgrades preserve explicitly disabled bindings and supply defaults for older settings", async (t) => {
+  const { open, file } = await fixture(t);
+  await writeFile(file("settings.json"), JSON.stringify({
+    version: 1, settings: {}, encryptedCredentials: "",
+  }));
+  const older = await open();
+  assert.equal(older.runtime().HOTKEY_NEXT, "Ctrl+Alt+Right");
+  await older.save({ settings: {
+    HOTKEY_PLAY_PAUSE: "F9", HOTKEY_NEXT: "", HOTKEY_PREVIOUS: "",
+  } });
+  const reopened = await open();
+  assert.equal(reopened.runtime().HOTKEY_PLAY_PAUSE, "F9");
+  assert.equal(reopened.runtime().HOTKEY_NEXT, "");
+  assert.equal(reopened.runtime().HOTKEY_PREVIOUS, "");
+});
+
 test("fresh settings start with defaults and require no credential store access", async (t) => {
   const { open, storage } = await fixture(t);
   const checkEncryption = t.mock.method(
